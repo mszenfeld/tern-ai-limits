@@ -1,0 +1,274 @@
+# AI Limits for Tern
+
+A [Tern](https://docs.stencil.so/tern) plugin that shows how much you can
+still use on every AI account you pay for:
+
+- subscription limits (Claude Code, Codex) for each login, including several
+  logins of the same vendor;
+- the monthly API credits that come with those subscriptions (an estimate);
+- the OpenRouter pay-as-you-go balance.
+
+⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
+per account sits in the widget bar at the foot of the window.
+
+It is a standalone Luau port of the Hermes plugin `hermes-ai-limits`: the
+settings, login reading, the five vendor endpoints, the cache, the scheduling
+and the status payload work the same way, without Hermes at runtime.
+
+## Requirements
+
+- Tern 0.9.29 or later.
+- macOS for API keys: they are stored in the login Keychain. On other systems
+  usage windows still work from the vendor CLIs' credential files, but credit
+  estimates and the OpenRouter balance only show their setup hint.
+- `/usr/bin/curl`, which sends every vendor request.
+- An existing Claude Code or Codex subscription login for usage windows.
+  Organization Admin API keys are needed only for API credit estimates, and an
+  OpenRouter Management key only for its balance.
+
+## Install
+
+The repository has no remote; link the checkout:
+
+```sh
+tern plugin link /Users/mef1st0/Projects/tern-ai-limits
+tern plugin list   # ai-limits 0.1.0 AI Limits — 1 blocks, 0 lenses, window  ready
+```
+
+The plugin runs on the Mac where it is linked. In a session on a remote host
+the toggle says it isn't available there.
+
+## Configure
+
+Settings live in `config.json` in the plugin's data directory:
+
+```text
+~/Library/Application Support/Tern/plugin-data/ai-limits/config.json
+```
+
+Run **AI Limits: Edit settings** in the palette to open it. When the file is
+missing it is created first, with the default accounts found on this Mac and
+the default intervals. For example:
+
+```json
+{
+  "accounts": [
+    {
+      "id": "claude",
+      "vendor": "claude",
+      "label": "Work",
+      "config_dir": "~/.claude-work",
+      "credits": { "grant_usd": 100, "cycle_day": 10, "admin_key": "AI_LIMITS_ANTHROPIC_ADMIN_KEY" }
+    },
+    {
+      "id": "codex",
+      "vendor": "codex",
+      "label": "Main",
+      "codex_home": "~/.codex",
+      "credits": { "grant_usd": 100, "cycle_day": 1 }
+    }
+  ],
+  "openrouter": true,
+  "intervals": { "windows": 300, "costs": 1800, "balance": 300 }
+}
+```
+
+- Omit `accounts` to use the default directories that exist: `CLAUDE_CONFIG_DIR`
+  or `~/.claude`, and `CODEX_HOME` or `~/.codex`, each labeled `Default`. Set
+  `"accounts": []` to show no subscription accounts. `"accounts": {}` reads as
+  an empty list too, because Tern decodes `[]` and `{}` alike.
+- List each login separately, up to 8 accounts; later entries are shown as
+  skipped. Each `id` must be unique, 1–32 characters, start with a lowercase
+  letter and contain only lowercase letters, digits and `-` (ids double as
+  widget ids). `vendor` is `claude` or `codex`. `label` defaults to the id and
+  may have 1–40 characters after trimming.
+- `config_dir` is for Claude Code and `codex_home` for Codex. A path is `~`,
+  `~/…` or absolute; relative paths are invalid. Without one, Claude uses
+  `~/.claude` and Codex `CODEX_HOME` or `~/.codex`.
+- `credits` is optional. `grant_usd` is the subscription API grant you
+  actually received, greater than 0 and at most 100000. `cycle_day` is the
+  monthly billing day, 1–31; cycles start at midnight UTC, and days missing
+  from a month use its last day. The estimate is the grant minus organization
+  spend since that date, with a floor of zero.
+- `credits.admin_key` names the Keychain item that holds the key, not the key
+  itself. Defaults: `AI_LIMITS_ANTHROPIC_ADMIN_KEY` for Claude and
+  `AI_LIMITS_OPENAI_ADMIN_KEY` for Codex. Other names are 2–64 characters of
+  uppercase letters, digits and `_`, starting with a letter.
+- Omit `openrouter` to show the balance once `AI_LIMITS_OPENROUTER_KEY` is
+  stored. `true` shows it even without a key, with a setup hint; `false` hides
+  it.
+- `intervals` sets the minimum seconds between automatic attempts: `windows`
+  for subscription usage, `costs` for credit estimates and `balance` for
+  OpenRouter. Each is an integer from 60 to 86400.
+
+Problems show in the panel's Details tab: an invalid account entry names its
+field, and an unknown or invalid setting is reported and ignored. A
+`config.json` that is not valid JSON, whose root is not an object or that is
+larger than 64 KiB shows no accounts until it is fixed; the cached readings
+are kept meanwhile and come back with the fixed file.
+
+## API keys
+
+API keys are generic passwords in the login Keychain, service
+`tern-ai-limits`, account the key name:
+
+| Key | Name |
+|-----|------|
+| Anthropic Admin API key | `AI_LIMITS_ANTHROPIC_ADMIN_KEY`, or the account's `admin_key` |
+| OpenAI Admin API key | `AI_LIMITS_OPENAI_ADMIN_KEY`, or the account's `admin_key` |
+| OpenRouter Management key | `AI_LIMITS_OPENROUTER_KEY` |
+
+Run **AI Limits: Store API key…** and pick a name: a terminal tab opens on
+this Mac running `security`, which asks for the key twice. Or run it yourself:
+
+```sh
+security add-generic-password -U -s tern-ai-limits -a AI_LIMITS_ANTHROPIC_ADMIN_KEY -w
+```
+
+AI Limits reads keys at the next refresh (press `r` in the panel). There is
+no `OPENROUTER_API_KEY` fallback; OpenRouter's `/credits` endpoint wants a
+Management key.
+
+**Keychain trust.** An item that `/usr/bin/security` creates gets the default
+access list, which trusts the creating tool. AI Limits reads keys with that
+same tool, so it can poll unattended without a dialog. The other side: any
+program running as your user that invokes `/usr/bin/security` can read these
+keys without a prompt too. That is the same exposure as the `.env` file Hermes
+keeps keys in. Creating the items with `-T ""` would close it, but then every
+background poll would raise a Keychain dialog, so the plugin does not do that.
+
+Reading a Claude Code or Codex login from the Keychain may show a macOS dialog.
+Choose **Allow** for one read. **Always Allow** authorizes the general-purpose
+`/usr/bin/security` helper, so other programs running as your user could then
+read that login without a dialog. After Deny or a Keychain timeout, automatic
+attempts stop for that source until you press Refresh.
+
+## Use
+
+- **⇧⌘U** (Ctrl+Alt+Shift+U elsewhere), or **AI Limits: Show limits** in the
+  palette, opens the panel as a glimpse over the current tab; a click outside
+  it closes it, and ⇧⌘U again does too.
+- The panel shows when it last updated, four tiles (Tightest limit, API
+  credits, OpenRouter, Next reset), then two tabs. **Overview** has a card per
+  account with a meter for each usage window and its API credits, and the
+  OpenRouter balance. **Details** lists every source with what it reads, its
+  state, when it was read and a hint for anything that needs you.
+- Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, `r`
+  refreshes, Esc or `q` closes.
+- **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a
+  ring with the account's tightest window, its label and percentage left
+  (styles `bar` and `text` are there too). Hover it for every window, the API
+  credits, the status and a Refresh button; click it to open the panel. Run
+  **AI Limits: Add widgets to the widget bar** to append the missing ones, or
+  place them from palette › Edit widgets….
+- To change the shortcut, bind `plugin.ai-limits.toggle` in `settings.json`:
+  `"keybinds": { "cmd+alt+l": "plugin.ai-limits.toggle", "cmd+shift+u": "unbind" }`.
+
+The host refreshes sources that are due a second after loading and then every
+minute. Refresh (`r`, the button, a widget's Refresh) asks for a manual
+update, but each source keeps a 30-second minimum between attempts. One
+refresh has a 25-second budget, and a slow or failing source does not hide the
+others. After a timeout, HTTP failure, rate limit or network error, the last
+successful data stays visible next to the latest error state.
+
+## Permissions & privacy
+
+The plugin makes only GET requests, to these five endpoints:
+
+| Endpoint | Credential and purpose |
+|----------|------------------------|
+| `https://api.anthropic.com/api/oauth/usage` | The configured Claude Code login's OAuth token, sent as Bearer authorization; subscription usage windows. |
+| `https://chatgpt.com/backend-api/wham/usage` | The configured Codex login's access token, sent as Bearer authorization, with account id and residency headers when present; subscription usage windows. |
+| `https://api.anthropic.com/v1/organizations/analytics/cost` | The account's Anthropic Admin key, sent in `x-api-key`; organization cost since the billing-cycle start. |
+| `https://api.openai.com/v1/organization/costs` | The account's OpenAI Admin key, sent as Bearer authorization; organization cost since the billing-cycle start. |
+| `https://openrouter.ai/api/v1/credits` | `AI_LIMITS_OPENROUTER_KEY`, sent as Bearer authorization; credits minus usage. |
+
+Every request runs `/usr/bin/curl -q --config -`. The URL and headers go to
+curl on stdin as a config file, so credentials never appear in a process's
+arguments; `-q` keeps curl from reading a `.curlrc`. The config allows HTTPS
+only (`proto = "=https"`), has no `location` option, so curl never follows a
+redirect and never forwards a credential to another host (a redirect is
+reported as an HTTP error), stops a body larger than 1 MiB while it
+downloads, bounds each request's time and identifies itself as
+`tern-ai-limits/0.1.0`. A key or login field holding control characters is
+refused before anything runs. Tern's own `tern.fetch` is not used because it
+follows redirects and would forward `x-api-key` with them.
+
+Credential sources are limited to:
+
+- macOS Keychain services `Claude Code-credentials` for the default Claude
+  login and `Claude Code-credentials-<8 hex>` for a configured directory.
+  Claude reads the Keychain first, then `.credentials.json` only if the item
+  is absent.
+- `.credentials.json` in the selected Claude Code configuration directory.
+- `auth.json` in the selected `codex_home`, else `CODEX_HOME`, else
+  `~/.codex`. If it is absent on macOS, Keychain service `Codex Auth` with
+  account `cli|<16 hex>`.
+- Keychain service `tern-ai-limits`, accounts `AI_LIMITS_*` and any
+  configured `credits.admin_key` name, for API keys. Keys are never read from
+  `config.json`.
+
+Keychain items are read with `/usr/bin/security find-generic-password … -w`.
+Login files are read with a 64 KiB bound and must be regular files. The plugin
+never refreshes tokens, writes credentials or changes a Keychain item; Store
+API key only opens a terminal tab where `security` asks you for the key.
+
+The cache is the `cache` entry of `tern.kv`, in `kv.json` in the plugin's data
+directory. It holds whitelisted display data only: numbers, model labels,
+plan and source names, states, times, the names of unhandled response fields
+and key names. It never holds tokens, key values, credential paths or raw
+responses. Empty lists may be written as `{}` there; the plugin reads both
+alike. Log lines are fixed texts such as `ai-limits: cache not saved`, never
+exception messages. There is no telemetry.
+
+## Known limits
+
+- API credits are an estimate, not a provider balance. Cost data arrives
+  late: Anthropic says usually within 4 hours, sometimes up to 24 hours;
+  OpenAI publishes no lag guarantee. Until costs arrive the remainder can read
+  too high.
+- Organization spend includes costs the subscription credits may not cover,
+  which can only lower the estimate. Purchased API credits are not visible.
+  The first grant may be prorated, so enter the grant you actually received.
+  New Anthropic subscribers can claim their credits after 7 days.
+- A symlinked `.credentials.json` or `auth.json` is refused: login files are
+  read with a size bound, which accepts regular files only.
+- API keys are macOS-only (Keychain).
+- `"accounts": {}` reads as an empty list, not as an invalid setting.
+- Expired tokens are not refreshed. Sign in again with Claude Code or Codex
+  using the same configuration directory, then press Refresh.
+- `no session` means Claude returned a weekly window but no 5-hour session
+  window; it is not a login failure.
+- Claude extra usage keeps the currency the API returns; amounts other than
+  USD show as a number followed by the currency code.
+
+## Development
+
+```sh
+scripts/check.sh
+```
+
+runs the Lune tests (`lune run tests/run`), then luau-lsp over `host.luau`,
+`window.luau` and `lib/**/*.luau` against Tern API types that
+`tern plugin types` writes into a temporary directory. Any luau-lsp
+diagnostic fails it, and so does a missing tool:
+
+- Lune 0.11.1 or later: `brew install lune`.
+- luau-lsp 1.70.1 in `.tools/` (gitignored):
+
+  ```sh
+  mkdir -p .tools
+  curl -fsSL -o .tools/luau-lsp.zip https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-macos.zip
+  unzip -o .tools/luau-lsp.zip -d .tools && chmod +x .tools/luau-lsp
+  ```
+
+`tern plugin types .` writes `tern.d.luau` (gitignored) for an editor's
+luau-lsp. That file is the source of truth for the Tern API; the docs site
+can lag it.
+
+`host.luau` runs the engine, the panel block and the widgets; `window.luau`
+holds the palette commands. `lib/` holds `--!strict` modules; only
+`deps.luau`, `view.luau` and `widgets.luau` touch the `tern` global. Tests use
+fakes: no network, no Keychain and no vendor hosts. The one real process is
+`tests/curl_test.luau`, which runs `/usr/bin/curl` against a Lune server on
+127.0.0.1.

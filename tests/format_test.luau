@@ -1,0 +1,195 @@
+-- lib/format.luau: English copy, levels and en-US value formatting.
+
+local t = require("./support/t")
+local format = require("../lib/format")
+local util = require("../lib/util")
+
+-- Local time as UTC, so the expectations hold in any time zone.
+local function utc(ts: number): { [string]: any }
+	return os.date("!*t", ts) :: any
+end
+
+local NOW = util.parse_iso("2026-11-02T13:49:00Z") :: number
+local f = format.new(NOW, utc)
+
+t.test("format: level boundaries (Hermes toneForRemaining)", function()
+	for _, case in { { 19.9, "bad" }, { 20, "warn" }, { 44.9, "warn" }, { 45, "good" }, { 100, "good" }, { -1, "bad" } } do
+		t.eq(f.level(case[1]), case[2], tostring(case[1]))
+	end
+	t.eq(f.level(nil), "muted", "nil")
+	t.eq(f.level(0 / 0), "muted", "NaN")
+	t.eq(f.level("50"), "muted", "string")
+end)
+
+t.test("format: countdown keeps the Hermes rules", function()
+	t.eq(f.countdown("2026-11-02T13:49:00Z"), "in 0 min")
+	t.eq(f.countdown("2026-11-02T13:49:59Z"), "in 0 min")
+	t.eq(f.countdown("2026-11-02T14:34:00Z"), "in 45 min")
+	t.eq(f.countdown("2026-11-04T07:49:00Z"), "in 1 d 18 h")
+	t.eq(f.countdown("2026-11-04T08:19:00Z"), "in 1 d 18 h", "minutes drop with days")
+	t.eq(f.countdown("2026-11-02T16:19:00Z"), "in 2 h 30 min")
+	t.eq(f.countdown("2026-11-01T00:00:00Z"), "in 0 min", "past")
+end)
+
+t.test("format: money, number and currency in en-US", function()
+	t.eq(f.money(1234.5), "$1,234.50")
+	t.eq(f.money(0), "$0.00")
+	t.eq(f.money(9.6), "$9.60")
+	t.eq(f.money(1234567.891), "$1,234,567.89")
+	t.eq(f.money(-1.234), "-$1.23")
+	t.eq(f.money(-0.001), "$0.00", "no minus on zero")
+	t.eq(f.money(nil), "—")
+	t.eq(f.number(1234.5), "1,234.5")
+	t.eq(f.number(1234.567), "1,234.57")
+	t.eq(f.number(10), "10")
+	t.eq(f.number(0.1), "0.1")
+	t.eq(f.number(-2500), "-2,500")
+	t.eq(f.currency(10, "USD"), "$10.00")
+	t.eq(f.currency(0, "EUR"), "0 EUR")
+	t.eq(f.currency(1234.5, "credits"), "1,234.5 credits")
+	t.eq(f.currency(5, nil), "5")
+	t.eq(f.currency(5, ""), "5")
+end)
+
+t.test("format: reset, cycle and ago in local time", function()
+	t.eq(f.reset("2026-11-02T18:59:00Z"), "18:59", "under 24 h")
+	t.eq(f.reset("2026-11-03T13:48:59Z"), "13:48", "just under 24 h")
+	t.eq(f.reset("2026-11-04T17:59:00Z"), "Wed 17:59", "over 24 h")
+	t.eq(f.reset("2026-11-08T11:50:00Z"), "Sun 11:50")
+	t.eq(f.reset("2026-11-02T10:00:00Z"), "10:00", "earlier today")
+	t.eq(f.reset("2026-10-30T09:05:00Z"), "Fri 09:05", "days ago")
+	t.eq(f.reset(nil), nil)
+	t.eq(f.reset("garbage"), nil)
+	t.eq(f.cycle("2026-11-10T00:00:00Z"), "Nov 10")
+	t.eq(f.cycle("2026-01-01T00:00:00Z"), "Jan 1")
+	t.eq(f.cycle(nil), nil)
+	t.eq(f.ago(12.7), "12 s")
+	t.eq(f.ago(180), "3 min")
+	t.eq(f.ago(7200), "2 h")
+	t.eq(f.ago(3 * 86400 + 5), "3 d")
+	t.eq(f.ago(-5), "0 s")
+	t.eq(f.since("2026-11-02T13:46:00Z"), "3 min")
+	t.eq(f.since(nil), nil)
+	t.eq(format.text.updated("3 min"), "Updated 3 min ago")
+end)
+
+t.test("format: local time comes from the injected converter", function()
+	local plus_two = format.new(NOW, function(ts: number)
+		return utc(ts + 7200)
+	end)
+	t.eq(plus_two.reset("2026-11-02T18:59:00Z"), "20:59")
+	t.eq(plus_two.cycle("2026-11-09T23:00:00Z"), "Nov 10")
+end)
+
+t.test("format: window labels, whole percents and the resets suffix", function()
+	t.eq(f.window_label({ kind = "session" }), "5-hour session")
+	t.eq(f.window_label({ kind = "week" }), "Week")
+	t.eq(f.window_label({ kind = "week", model = "Fable" }), "Week · Fable")
+	t.eq(f.window_label({ kind = "window", seconds = 7200 }), "2 h window")
+	t.eq(f.window_label({ kind = "window", seconds = 25200 }), "7 h window")
+	t.eq(f.window_label({ kind = "window" }), "Window")
+	t.eq(format.text.pct_left(26.5), "27% left", "R11 math.round")
+	t.eq(format.text.pct_left(11), "11% left")
+	t.eq(f.resets_suffix(nil), nil)
+	t.eq(f.resets_suffix("2026-11-02T18:59:00Z"), "resets 18:59")
+	t.eq(format.text.widget.tip("Anthropic · Main", "Week", 11, "Wed 17:59"), "Anthropic · Main: Week, 11% left, resets Wed 17:59")
+	t.eq(format.text.widget.tip("Codex · Main", "Week", 78, nil), "Codex · Main: Week, 78% left")
+end)
+
+t.test("format: every state has a label and a level", function()
+	for _, state in { "ok", "no-session", "token-expired", "not-logged-in", "no-credentials", "not-configured", "timeout", "error", "surprise" } do
+		local result = f.state_text({ state = state }, "limits", "claude")
+		t.truthy(type(result.label) == "string" and result.label ~= "", state)
+		t.truthy(table.find({ "good", "warn", "bad", "muted" }, result.level), state)
+	end
+	t.eq(f.state_text(nil, "limits", "claude"), { label = "not read yet", level = "muted" })
+	t.eq(f.state_text({ state = "surprise" }, "limits", "claude").label, "error")
+	t.eq(f.state_text({ state = "no-session" }, "limits", "claude").hint, format.text.hint.no_session)
+	t.eq(f.state_text({ state = "not-configured" }, "limits", "claude").hint, nil, "not-configured hint is for credits")
+	t.eq(f.state_text({ state = "not-configured" }, "credits", "claude").hint, format.text.hint.not_configured)
+end)
+
+t.test("format: every reason has its hint", function()
+	local function hint(reason: string, vendor: string?): string?
+		local source = { state = "error", reason = reason, http_status = 403, key_name = "TEST_KEY", field = "vendor" }
+		return f.state_text(source, "credits", vendor or "codex").hint
+	end
+	t.eq(
+		hint("keychain-denied"),
+		"macOS Keychain access was denied. Press Refresh and choose Allow. Always Allow would let any program "
+			.. "that runs /usr/bin/security read this login without asking."
+	)
+	t.eq(hint("admin-key-missing"), 'Store TEST_KEY: run "AI Limits: Store API key…" in the palette.')
+	t.eq(
+		hint("openrouter-key-missing"),
+		'Store AI_LIMITS_OPENROUTER_KEY: run "AI Limits: Store API key…" in the palette. Use an OpenRouter Management key.'
+	)
+	t.eq(hint("http"), "Request failed (HTTP 403).")
+	t.eq(hint("key-rejected"), "Key rejected (HTTP 403). For OpenRouter use a Management key.")
+	t.eq(hint("invalid-config"), "Invalid account entry (vendor).")
+	t.eq(hint("too-many-accounts"), "More than 8 accounts; this one is skipped.")
+	t.eq(
+		hint("invalid-header"),
+		"A stored key or login field contains invalid characters. Store it again or sign in again."
+	)
+	t.truthy(string.find(hint("rate-limited") or "", "HTTP 429", 1, true), "rate-limited")
+	t.truthy(string.find(hint("network") or "", "network", 1, true), "network")
+	t.truthy(string.find(hint("bad-response") or "", "response", 1, true), "bad-response")
+	t.truthy(string.find(hint("unreadable-login") or "", "login", 1, true), "unreadable-login")
+	t.truthy(string.find(hint("api-key-login") or "", "login", 1, true), "api-key-login")
+	t.eq(f.state_text({ state = "error", reason = "rate-limited", http_status = 429 }, "limits", "claude").level, "warn")
+	t.eq(f.state_text({ state = "error", reason = "http" }, "limits", "claude").hint, "Request failed.")
+	t.eq(
+		f.state_text({ state = "error", reason = "invalid-config" }, "limits", nil).hint,
+		"Invalid account entry (unknown field)."
+	)
+	local expired = f.state_text({ state = "token-expired" }, "limits", "codex")
+	t.truthy(string.find(expired.hint or "", "CODEX_HOME", 1, true), "codex token hint")
+	t.eq(f.state_text({ state = "timeout", reason = "keychain-timeout" }, "limits", "codex").hint, format.text.hint.timeout)
+end)
+
+t.test("format: config issue hints, storage error included", function()
+	t.eq(f.issue_hint({ field = "accounts", reason = "not-a-list" }), "Invalid setting (accounts): expected a list.")
+	t.eq(f.issue_hint({ field = "foo", reason = "unknown-key" }), "Unknown setting (foo); it is ignored.")
+	t.eq(
+		f.issue_hint({ field = "intervals.costs", reason = "invalid-value" }),
+		"Invalid setting value (intervals.costs); the default is used."
+	)
+	t.eq(
+		f.issue_hint({ field = "config.json", reason = "invalid-json" }),
+		'config.json is not valid JSON. Fix it with "AI Limits: Edit settings"; no accounts are shown until then.'
+	)
+	t.eq(
+		f.issue_hint({ field = "kv.json", reason = "storage-error" }),
+		"Tern could not read or write the plugin's kv.json. AI Limits keeps its data in memory until it works again."
+	)
+	t.eq(f.issue_hint({ field = "x", reason = "new-reason" }), "Invalid setting (x).")
+end)
+
+t.test("format: names and source descriptions carry no paths", function()
+	t.eq(f.account_name({ vendor = "claude", label = "Główne" }), "Anthropic · Główne")
+	t.eq(f.account_name({ vendor = "codex", label = "Main" }, true), "Codex · Main")
+	t.eq(f.vendor_name(nil), "Invalid account")
+	t.eq(f.vendor_name("openrouter", true), "OpenRouter")
+	local claude = { vendor = "claude", limits = { store = "keychain" }, credits = { provider = "anthropic", key_name = "K" } }
+	t.eq(f.source_description(claude, "limits"), "Claude OAuth usage endpoint · login from macOS Keychain")
+	t.eq(
+		f.source_description(claude, "credits"),
+		"Anthropic Usage and Cost Analytics API (Admin key K) · grant − spend since cycle start"
+	)
+	local codex = { vendor = "codex", limits = { store = "file" }, credits = { provider = "openai" } }
+	t.eq(f.source_description(codex, "limits"), "ChatGPT backend wham/usage · login from auth.json")
+	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · grant − spend since cycle start")
+	local broken = { vendor = nil, limits = { reason = "invalid-config" } }
+	t.eq(f.source_description(broken, "limits"), "Plugin settings (config.json)")
+	t.eq(format.text.source.openrouter("AI_LIMITS_OPENROUTER_KEY"), "OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)")
+	t.eq(format.text.counts(1, 1), "1 account · 1 provider")
+	t.eq(format.text.counts(5, 2), "5 accounts · 2 providers")
+	t.eq(format.text.banked(1), "1 reset banked")
+	t.eq(format.text.banked(2), "2 resets banked")
+end)
+
+t.test("format: tone maps use the documented tone names", function()
+	t.eq(format.VIEW_TONE, { good = "accent", warn = "warning", bad = "error", muted = "muted" })
+	t.eq(format.CHROME_TONE, { good = "accent", warn = "warn", bad = "error", muted = "muted" })
+end)

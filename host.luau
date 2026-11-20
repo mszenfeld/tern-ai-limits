@@ -1,0 +1,167 @@
+--!strict
+-- AI Limits, host half (one VM per machine): the engine that polls the
+-- vendors, the `panel` block opened as a glimpse, and the widget-bar widgets.
+
+local cache = require("./lib/cache")
+local config = require("./lib/config")
+local deps_module = require("./lib/deps")
+local engine_module = require("./lib/engine")
+local format = require("./lib/format")
+local types = require("./lib/types")
+local view = require("./lib/view").new(tern.ui)
+local widgets = require("./lib/widgets")
+
+local deps = deps_module.real()
+local DATA = tern.plugin.data
+local TICK_MS = 60000
+local TABS = { "overview", "details" }
+
+-- The engine's persistence in tern.kv, whitelisted on the way in and out.
+-- Failures log a fixed line and return a fixed code, never exception text.
+local store: types.Store = {
+	load_settings = function(): types.Settings
+		return config.load(deps, DATA)
+	end,
+	load_cache = function(): (types.Cache?, string?)
+		local ok, value = pcall(tern.kv.get, "cache")
+		if not ok then
+			tern.log.warn("ai-limits: cache not read")
+			return nil, "kv-read-failed"
+		end
+		if value == nil then
+			return cache.empty(), nil
+		end
+		return cache.safe(value), nil
+	end,
+	save_cache = function(c: types.Cache): string?
+		if not pcall(tern.kv.set, "cache", cache.safe(c)) then
+			tern.log.warn("ai-limits: cache not saved")
+			return "kv-write-failed"
+		end
+		return nil
+	end,
+}
+
+local engine = engine_module.Engine.new(deps, store)
+
+-- Open panels by pane id. A block has no close hook, so a panel whose pane
+-- is no longer listed is dropped on the next change.
+type Panel = { cx: BlockCx, tab: string }
+local panels: { [number]: Panel } = {}
+
+local function render_panels()
+	local ok, panes = pcall(tern.pane.list)
+	local live: { [number]: boolean } = {}
+	if ok then
+		for _, pane in panes do
+			live[pane.pane] = true
+		end
+	end
+	local gone: { number } = {}
+	for pane, panel in panels do
+		if not ok or live[pane] then
+			panel.cx:render()
+		else
+			table.insert(gone, pane)
+		end
+	end
+	for _, pane in gone do
+		panels[pane] = nil
+	end
+end
+
+engine:on_change(function()
+	widgets.sync(engine, deps)
+	pcall(tern.chrome.refresh)
+	render_panels()
+end)
+
+local function refresh(mode: types.RefreshMode)
+	if not pcall(function()
+		engine:refresh(mode)
+	end) then
+		tern.log.warn("ai-limits: refresh failed")
+	end
+end
+
+widgets.sync(engine, deps)
+deps.after(1000, function()
+	refresh("due")
+end)
+local function tick()
+	deps.after(TICK_MS, tick)
+	refresh("due")
+end
+deps.after(TICK_MS, tick)
+
+-- The Refresh button of a widget's hover card.
+tern.on("widget_action", function(ev: WidgetActionEvent, _cx: EffectCx): boolean
+	if ev.act == "refresh" then
+		refresh("force")
+		return true
+	end
+	return false
+end)
+
+local function step_tab(panel: Panel, step: number)
+	local at = table.find(TABS, panel.tab) or 1
+	panel.tab = TABS[(at - 1 + step) % #TABS + 1]
+end
+
+local function edit_settings(cx: BlockCx)
+	if config.ensure(deps, DATA) ~= nil then
+		cx:toast("error", "Could not create config.json", "AI Limits could not write its data folder.")
+	end
+	cx:open(config.path(DATA))
+end
+
+local panel_block: BlockDef<Panel> = {
+	font = "sans",
+	init = function(cx, _args, saved)
+		local tab = if type(saved) == "table" and saved.tab == "details" then "details" else "overview"
+		local panel: Panel = { cx = cx, tab = tab }
+		panels[cx.pane] = panel
+		return panel
+	end,
+	title = function(_panel)
+		return format.text.title
+	end,
+	view = function(panel, _cx)
+		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), engine.refreshing)
+	end,
+	key = function(panel, key, cx)
+		if key.ctrl or key.alt or key.meta then
+			return false
+		end
+		if key.name == "escape" or key.text == "q" then
+			panels[cx.pane] = nil
+			cx:exit(0)
+			return false
+		end
+		if key.name == "tab" or key.name == "[" or key.name == "]" then
+			step_tab(panel, if key.shift or key.name == "[" then -1 else 1)
+			return true
+		end
+		if key.name == "r" and not key.shift then
+			refresh("force")
+			return true
+		end
+		return false
+	end,
+	event = function(panel, ev, cx)
+		if ev.ev == "select" and ev.id == "main.tabs" then
+			if table.find(TABS, ev.item) then
+				panel.tab = ev.item
+			end
+		elseif ev.ev == "action" and ev.act == "refresh" then
+			refresh("force")
+		elseif ev.ev == "action" and ev.act == "settings" then
+			edit_settings(cx)
+		end
+	end,
+	save = function(panel)
+		return { tab = panel.tab }
+	end,
+}
+
+tern.block.define("panel", panel_block)

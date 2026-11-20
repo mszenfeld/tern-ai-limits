@@ -1,0 +1,296 @@
+--!strict
+-- K1 settings validation without reading credentials (port of ai_limits/settings.py).
+
+local types = require("./types")
+local util = require("./util")
+
+type AccountSpec = types.AccountSpec
+type InvalidAccount = types.InvalidAccount
+type Entry = types.Entry
+type Credits = types.Credits
+type Intervals = types.Intervals
+type Issue = types.Issue
+type Settings = types.Settings
+
+local settings = {}
+
+settings.MAX_ACCOUNTS = 8
+settings.DEFAULT_KEYS = {
+	claude = "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
+	codex = "AI_LIMITS_OPENAI_ADMIN_KEY",
+}
+
+local ACCOUNT_FIELDS = {
+	id = true,
+	vendor = true,
+	label = true,
+	config_dir = true,
+	codex_home = true,
+	credits = true,
+}
+local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
+local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true }
+local INTERVAL_NAMES = { "windows", "costs", "balance" }
+
+function settings.default_intervals(): Intervals
+	return { windows = 300, costs = 1800, balance = 300 }
+end
+
+-- Account ids double as Tern widget ids: ^[a-z][a-z0-9-]{0,31}$.
+function settings.valid_id(value: any): boolean
+	return type(value) == "string"
+		and #value >= 1
+		and #value <= 32
+		and string.match(value, "^[a-z][a-z0-9%-]*$") ~= nil
+end
+
+local function valid_key_name(value: any): boolean
+	return type(value) == "string" and #value >= 2 and #value <= 64 and string.match(value, "^[A-Z][A-Z0-9_]+$") ~= nil
+end
+
+local function valid_label(value: any): boolean
+	if type(value) ~= "string" then
+		return false
+	end
+	local length = utf8.len(util.trim(value))
+	return length ~= nil and length >= 1 and length <= 40
+end
+
+local function is_integer(value: number): boolean
+	return value == math.floor(value)
+end
+
+-- Keys of `raw` sorted as strings, so diagnostics do not depend on table order.
+local function sorted_keys(raw: { [any]: any }): { string }
+	local keys: { string } = {}
+	for key in raw do
+		table.insert(keys, tostring(key))
+	end
+	table.sort(keys)
+	return keys
+end
+
+local function first_unknown_key(raw: { [any]: any }, allowed: { [string]: boolean }): string?
+	for _, key in sorted_keys(raw) do
+		if not allowed[key] then
+			return key
+		end
+	end
+	return nil
+end
+
+local function default_accounts(
+	home: string,
+	getenv: (string) -> string?,
+	is_dir: (string) -> boolean
+): { Entry }
+	local entries: { Entry } = {}
+	for _, default in { { "claude", "CLAUDE_CONFIG_DIR", ".claude" }, { "codex", "CODEX_HOME", ".codex" } } do
+		local vendor, env_name, directory = default[1], default[2], default[3]
+		local configured = getenv(env_name)
+		if configured == "" then
+			configured = nil
+		end
+		local expanded = util.expand_home(configured or ("~/" .. directory), home)
+		if expanded ~= nil and is_dir(expanded) then
+			local override = if configured ~= nil then expanded else nil
+			local spec: AccountSpec = {
+				kind = "account",
+				id = vendor,
+				vendor = vendor,
+				label = "Default",
+				config_dir = if vendor == "claude" then override else nil,
+				codex_home = if vendor == "codex" then override else nil,
+				credits = nil,
+			}
+			table.insert(entries, spec)
+		end
+	end
+	return entries
+end
+
+-- Credits, an invalid field path, or nil for unconfigured credits.
+local function parse_credits(raw: any, vendor: string): (Credits?, string?)
+	if raw == nil then
+		return nil, nil
+	end
+	if not util.is_object(raw) then
+		return nil, "credits"
+	end
+	local unknown = first_unknown_key(raw, CREDIT_FIELDS)
+	if unknown ~= nil then
+		return nil, "credits." .. unknown
+	end
+	local grant = raw.grant_usd
+	if type(grant) ~= "number" or not (grant > 0 and grant <= 100000) then
+		return nil, "credits.grant_usd"
+	end
+	local day = raw.cycle_day
+	if type(day) ~= "number" or not is_integer(day) or day < 1 or day > 31 then
+		return nil, "credits.cycle_day"
+	end
+	local key_name = raw.admin_key
+	if key_name == nil then
+		key_name = settings.DEFAULT_KEYS[vendor]
+	end
+	if not valid_key_name(key_name) then
+		return nil, "credits.admin_key"
+	end
+	return { grant_usd = grant, cycle_day = day, key_name = key_name }, nil
+end
+
+-- A validated account or the first invalid field path.
+local function configured_account(
+	raw: { [any]: any },
+	identifier: string,
+	vendor: string?,
+	label: string,
+	home: string
+): (AccountSpec?, string?)
+	if vendor == nil then
+		return nil, "vendor"
+	end
+	local raw_label = raw.label
+	if raw_label == nil then
+		raw_label = identifier
+	end
+	if not valid_label(raw_label) then
+		return nil, "label"
+	end
+	local unknown = first_unknown_key(raw, ACCOUNT_FIELDS)
+	if unknown ~= nil then
+		return nil, unknown
+	end
+	local path_field = if vendor == "claude" then "config_dir" else "codex_home"
+	local wrong_field = if vendor == "claude" then "codex_home" else "config_dir"
+	if raw[wrong_field] ~= nil then
+		return nil, wrong_field
+	end
+	local raw_path = raw[path_field]
+	local path = util.expand_home(raw_path, home)
+	if raw_path ~= nil and path == nil then
+		return nil, path_field
+	end
+	local credits, credits_error = parse_credits(raw.credits, vendor)
+	if credits_error ~= nil then
+		return nil, credits_error
+	end
+	return {
+		kind = "account",
+		id = identifier,
+		vendor = vendor,
+		label = label,
+		config_dir = if vendor == "claude" then path else nil,
+		codex_home = if vendor == "codex" then path else nil,
+		credits = credits,
+	},
+		nil
+end
+
+local function invalid(identifier: string, vendor: string?, label: string, field: string?, reason: string): InvalidAccount
+	return { kind = "invalid", id = identifier, vendor = vendor, label = label, field = field, reason = reason }
+end
+
+local function parse_account(raw: any, index: number, seen: { [string]: boolean }, home: string): Entry
+	local identifier = "#" .. index
+	local reason = if index > settings.MAX_ACCOUNTS then "too-many-accounts" else "invalid-config"
+	if not util.is_object(raw) then
+		return invalid(identifier, nil, identifier, nil, reason)
+	end
+	local raw_id = raw.id
+	local valid_id = settings.valid_id(raw_id) and not seen[raw_id]
+	if valid_id then
+		identifier = raw_id
+		seen[identifier] = true
+	end
+	local raw_vendor = raw.vendor
+	local vendor: string? = if raw_vendor == "claude" or raw_vendor == "codex" then raw_vendor else nil
+	local raw_label = raw.label
+	if raw_label == nil then
+		raw_label = identifier
+	end
+	local label = if valid_label(raw_label) then util.trim(raw_label) else identifier
+	if index > settings.MAX_ACCOUNTS then
+		return invalid(identifier, vendor, label, if valid_id then nil else "id", reason)
+	end
+	if not valid_id then
+		return invalid(identifier, vendor, label, "id", reason)
+	end
+	local spec, field = configured_account(raw, identifier, vendor, label, home)
+	if spec ~= nil then
+		return spec
+	end
+	return invalid(identifier, vendor, label, field, reason)
+end
+
+local function parse_intervals(raw: any): (Intervals, { Issue })
+	local values = settings.default_intervals()
+	if raw == nil then
+		return values, {}
+	end
+	if not util.is_object(raw) then
+		return values, { { field = "intervals", reason = "invalid-value" } }
+	end
+	local issues: { Issue } = {}
+	for _, key in sorted_keys(raw) do
+		local value = raw[key]
+		if table.find(INTERVAL_NAMES, key) == nil then
+			table.insert(issues, { field = "intervals." .. key, reason = "unknown-key" })
+		elseif type(value) ~= "number" or not is_integer(value) or value < 60 or value > 86400 then
+			table.insert(issues, { field = "intervals." .. key, reason = "invalid-value" })
+		elseif key == "windows" then
+			values.windows = value
+		elseif key == "costs" then
+			values.costs = value
+		else
+			values.balance = value
+		end
+	end
+	return values, issues
+end
+
+-- Parses K1 settings without raising for invalid configuration.
+-- `raw` is the decoded config object.
+function settings.parse(
+	raw: { [any]: any },
+	home: string,
+	getenv: (string) -> string?,
+	is_dir: (string) -> boolean
+): Settings
+	local issues: { Issue } = {}
+	local entries: { Entry }
+	local raw_accounts = raw.accounts
+	if raw_accounts == nil then
+		entries = default_accounts(home, getenv, is_dir)
+	elseif not util.is_list(raw_accounts) then
+		entries = {}
+		table.insert(issues, { field = "accounts", reason = "not-a-list" })
+	else
+		entries = {}
+		local seen: { [string]: boolean } = {}
+		for index = 1, #raw_accounts do
+			table.insert(entries, parse_account(raw_accounts[index], index, seen, home))
+		end
+	end
+
+	local openrouter = raw.openrouter
+	if openrouter ~= nil and type(openrouter) ~= "boolean" then
+		openrouter = nil
+		table.insert(issues, { field = "openrouter", reason = "invalid-value" })
+	end
+
+	local intervals, interval_issues = parse_intervals(raw.intervals)
+	for _, issue in interval_issues do
+		table.insert(issues, issue)
+	end
+
+	for _, key in sorted_keys(raw) do
+		if not TOP_LEVEL_FIELDS[key] then
+			table.insert(issues, { field = key, reason = "unknown-key" })
+		end
+	end
+
+	return { entries = entries, openrouter = openrouter, intervals = intervals, issues = issues }
+end
+
+return settings

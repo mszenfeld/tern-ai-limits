@@ -1,0 +1,570 @@
+--!strict
+-- English copy and value formatting for the panel (lib/view.luau) and the
+-- widgets (lib/widgets.luau). A port of MESSAGES.en and the helpers of
+-- hermes-ai-limits desktop/plugin.js, with explicit en-US formatting in place
+-- of Intl. Pure: no `tern` global.
+
+local util = require("./util")
+
+-- How full a usage window or credit estimate is, from its percentage left.
+export type Level = "good" | "warn" | "bad" | "muted"
+
+-- What a source's state says: a short label, its level and an optional hint.
+export type StateText = { label: string, level: Level, hint: string? }
+
+-- Helpers bound to one moment (`now`, UTC epoch seconds) and one local-time
+-- converter (`localtime(t)` returns an os.date("*t") table), plus the
+-- time-independent helpers of this module.
+export type F = {
+	now: number,
+	money: (value: any) -> string,
+	number: (value: any) -> string,
+	currency: (value: any, code: any) -> string,
+	reset: (iso: any) -> string?,
+	cycle: (iso: any) -> string?,
+	ago: (seconds: number) -> string,
+	since: (iso: any) -> string?,
+	countdown: (iso: any) -> string,
+	resets_suffix: (iso: any) -> string?,
+	level: (pct: any) -> Level,
+	window_label: (window: any) -> string,
+	state_text: (source: any, kind: string, vendor: any) -> StateText,
+	vendor_name: (vendor: any, short: boolean?) -> string,
+	account_name: (account: any, short: boolean?) -> string,
+	source_description: (account: any, kind: string) -> string,
+	issue_hint: (issue: any) -> string,
+}
+
+local M = {}
+
+-- Node tones of the panel (`tone` props and span tokens).
+M.VIEW_TONE = { good = "accent", warn = "warning", bad = "error", muted = "muted" } :: { [string]: string }
+-- Tones of widgets and their hover-card rows.
+M.CHROME_TONE = { good = "accent", warn = "warn", bad = "error", muted = "muted" } :: { [string]: string }
+
+local WEEKDAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+
+local function plural(n: number, one: string, many: string): string
+	return tostring(n) .. " " .. (if n == 1 then one else many)
+end
+
+local STORE_KEY = '"AI Limits: Store API key…"'
+
+local function resets(x: string): string
+	return "resets " .. x
+end
+
+M.text = {
+	title = "AI Limits",
+	loading = "Reading AI limits…",
+	refresh = "Refresh",
+	refreshing = "Refreshing",
+	tabs = { overview = "Overview", details = "Details" },
+	updated = function(ago: string): string
+		return "Updated " .. ago .. " ago"
+	end,
+	not_read = "Not read yet",
+	tile = { tightest = "Tightest limit", credits = "API credits", next_reset = "Next reset", none = "—" },
+	left = "left",
+	of = function(x: string): string
+		return "of " .. x
+	end,
+	section = { subscriptions = "Subscriptions", balance = "Balance" },
+	payg = "pay-as-you-go",
+	counts = function(accounts: number, providers: number): string
+		return plural(accounts, "account", "accounts") .. " · " .. plural(providers, "provider", "providers")
+	end,
+	window = {
+		session = "5-hour session",
+		week = "Week",
+		hours = function(n: number): string
+			return tostring(n) .. " h window"
+		end,
+	},
+	no_session = "no session",
+	resets = resets,
+	pct_left = function(pct: number): string
+		return tostring(math.round(pct)) .. "% left"
+	end,
+	credits = {
+		row = "API credits",
+		value = function(x: string, y: string): string
+			return "≈ " .. x .. " of " .. y
+		end,
+		zero = "$0 left, further spend uses purchased credits",
+		not_connected = "not connected",
+		expires = function(d: string): string
+			return "expires " .. d
+		end,
+		tile_none = "not configured",
+		part = function(name: string, amount: string): string
+			return name .. " " .. amount
+		end,
+		approximate = function(amount: string): string
+			return "≈ " .. amount
+		end,
+		tip = "Estimate: monthly grant minus organization spend since the cycle started. Cost data lags by hours "
+			.. "(Anthropic up to 24 h), spend the credits do not cover is counted too, purchased credits are not "
+			.. "visible, and the first cycle is prorated.",
+	},
+	banked = function(n: number): string
+		return plural(n, "reset", "resets") .. " banked"
+	end,
+	limits = {
+		no_windows = "No usage windows reported for this login.",
+		also_had = function(list: string): string
+			return "Response also had: " .. list
+		end,
+	},
+	details = {
+		subtitle = "Where each number comes from",
+		limits_item = function(who: string): string
+			return who .. " — limits"
+		end,
+		credits_item = function(who: string): string
+			return who .. " — API credits"
+		end,
+		config_item = function(field: string): string
+			return "Settings — " .. field
+		end,
+		storage_item = function(field: string): string
+			return "Storage — " .. field
+		end,
+		item = "Item",
+		source = "Source",
+		state = "State",
+		read = "Read",
+		empty = "No sources yet",
+	},
+	state = {
+		ok = "working",
+		no_session = "no session",
+		token_expired = "token expired",
+		not_logged_in = "not logged in",
+		no_credentials = "no credentials",
+		not_configured = "not configured",
+		timeout = "timed out",
+		error = "error",
+		not_read = "not read yet",
+	},
+	hint = {
+		no_session = "No active 5-hour session. It starts with your next Claude Code message.",
+		token_expired = {
+			claude = "Token expired: run Claude Code with this config dir.",
+			codex = "Token expired: run Codex with this CODEX_HOME.",
+		},
+		not_logged_in = {
+			claude = "No Claude Code login for this config dir. Sign in with Claude Code.",
+			codex = "No Codex login. Run codex login with this CODEX_HOME.",
+		},
+		keychain_denied = "macOS Keychain access was denied. Press Refresh and choose Allow. Always Allow would let "
+			.. "any program that runs /usr/bin/security read this login without asking.",
+		unreadable_login = "The saved login could not be read. Sign in again with the vendor CLI.",
+		api_key_login = "This is an API-key login. Sign in to Codex with a ChatGPT subscription to read limits.",
+		admin_key_missing = function(name: string): string
+			return "Store " .. name .. ": run " .. STORE_KEY .. " in the palette."
+		end,
+		openrouter_key_missing = "Store AI_LIMITS_OPENROUTER_KEY: run "
+			.. STORE_KEY
+			.. " in the palette. Use an OpenRouter Management key.",
+		not_configured = "Add a credits block to this account to estimate its API credits.",
+		timeout = "The source did not answer in time.",
+		rate_limited = "The vendor is rate limiting (HTTP 429). Try later.",
+		http = function(code: any): string
+			return if type(code) == "number"
+				then "Request failed (HTTP " .. tostring(code) .. ")."
+				else "Request failed."
+		end,
+		key_rejected = function(code: any): string
+			local status = if type(code) == "number" then " (HTTP " .. tostring(code) .. ")" else ""
+			return "Key rejected" .. status .. ". For OpenRouter use a Management key."
+		end,
+		invalid_config = function(field: string): string
+			return "Invalid account entry (" .. field .. ")."
+		end,
+		too_many = "More than 8 accounts; this one is skipped.",
+		network = "The source could not be reached because of a network error.",
+		bad_response = "The source returned an unreadable response.",
+		invalid_header = "A stored key or login field contains invalid characters. Store it again or sign in again.",
+		unknown_field = "unknown field",
+		config_not_list = function(field: string): string
+			return "Invalid setting (" .. field .. "): expected a list."
+		end,
+		config_invalid_value = function(field: string): string
+			return "Invalid setting value (" .. field .. "); the default is used."
+		end,
+		config_unknown_key = function(field: string): string
+			return "Unknown setting (" .. field .. "); it is ignored."
+		end,
+		config_invalid = function(field: string): string
+			return "Invalid setting (" .. field .. ")."
+		end,
+		config_invalid_json = 'config.json is not valid JSON. Fix it with "AI Limits: Edit settings"; no accounts '
+			.. "are shown until then.",
+		storage_error = "Tern could not read or write the plugin's kv.json. AI Limits keeps its data in memory "
+			.. "until it works again.",
+	},
+	empty = {
+		title = "No accounts yet",
+		body = 'Run "AI Limits: Edit settings" in the palette and add your accounts.',
+		attention = "Settings need attention",
+		edit = "Edit settings",
+	},
+	balance = { account = "account balance" },
+	extra_usage = function(used: string, limit: string): string
+		return "Extra usage: " .. used .. " of " .. limit
+	end,
+	codex_credits = function(x: string): string
+		return "Codex credits: " .. x
+	end,
+	unlimited = "unlimited",
+	source = {
+		claude_limits = function(store: any): string
+			local from = if store == "keychain"
+				then " · login from macOS Keychain"
+				elseif store == "file" then " · login from the credentials file"
+				else ""
+			return "Claude OAuth usage endpoint" .. from
+		end,
+		codex_limits = function(store: any): string
+			local from = if store == "keychain"
+				then " · login from macOS Keychain"
+				elseif store == "file" then " · login from auth.json"
+				else ""
+			return "ChatGPT backend wham/usage" .. from
+		end,
+		anthropic_credits = function(name: any): string
+			local key = if type(name) == "string" then " (Admin key " .. name .. ")" else ""
+			return "Anthropic Usage and Cost Analytics API" .. key .. " · grant − spend since cycle start"
+		end,
+		openai_credits = function(name: any): string
+			local key = if type(name) == "string" then " (Admin key " .. name .. ")" else ""
+			return "OpenAI Costs API" .. key .. " · grant − spend since cycle start"
+		end,
+		openrouter = function(name: any): string
+			local key = if type(name) == "string" then " (key " .. name .. ")" else ""
+			return "OpenRouter /api/v1/credits" .. key
+		end,
+		config = "Plugin settings (config.json)",
+		storage = "Plugin storage (kv.json)",
+	},
+	widget = {
+		description = "Tightest usage window left for this login",
+		tip = function(account: string, window: string, pct: number, reset: string?): string
+			local text = account .. ": " .. window .. ", " .. tostring(pct) .. "% left"
+			return if reset then text .. ", " .. resets(reset) else text
+		end,
+		more = function(n: number): string
+			return "… " .. tostring(n) .. " more windows: open the panel"
+		end,
+		status = "Status",
+		updated = "Updated",
+		refreshing = "refreshing…",
+		not_read = "not read yet",
+		ago = function(ago: string): string
+			return ago .. " ago"
+		end,
+	},
+}
+
+local T = M.text
+
+-- Comma-grouped integer digits ("1234567" -> "1,234,567").
+local function group(digits: string): string
+	local head = #digits % 3
+	local parts: { string } = {}
+	if head > 0 then
+		table.insert(parts, string.sub(digits, 1, head))
+	end
+	for i = head + 1, #digits, 3 do
+		table.insert(parts, string.sub(digits, i, i + 2))
+	end
+	return table.concat(parts, ",")
+end
+
+-- `value` rounded to two decimals and grouped, without its sign; `trim`
+-- drops trailing fraction zeros. Also returns whether a minus sign is due.
+local function decimal(value: number, trim: boolean): (string, boolean)
+	local fixed = string.format("%.2f", math.abs(value))
+	local int, frac = string.match(fixed, "^(%d+)%.(%d%d)$")
+	if int == nil or frac == nil then
+		return fixed, false
+	end
+	local negative = value < 0 and fixed ~= "0.00"
+	local fraction = if trim then (string.gsub(frac, "0+$", "")) else frac
+	return group(int) .. (if fraction ~= "" then "." .. fraction else ""), negative
+end
+
+-- US dollars: "$1,234.50", "-$1.23"; "—" for a value that is not a finite number.
+function M.money(value: any): string
+	local n = util.finite(value)
+	if n == nil then
+		return T.tile.none
+	end
+	local text, negative = decimal(n, false)
+	return (if negative then "-$" else "$") .. text
+end
+
+-- A grouped number with at most two decimals and no trailing zeros: "1,234.5".
+function M.number(value: any): string
+	local n = util.finite(value)
+	if n == nil then
+		return T.tile.none
+	end
+	local text, negative = decimal(n, true)
+	return (if negative then "-" else "") .. text
+end
+
+-- An amount in `code`: dollars for USD, else the number followed by the code.
+function M.currency(value: any, code: any): string
+	if code == "USD" then
+		return M.money(value)
+	end
+	local text = M.number(value)
+	return if type(code) == "string" and code ~= "" then text .. " " .. code else text
+end
+
+-- How full a window is from its percentage left (Hermes toneForRemaining).
+function M.level(pct: any): Level
+	local n = util.finite(pct)
+	if n == nil then
+		return "muted"
+	elseif n < 20 then
+		return "bad"
+	elseif n < 45 then
+		return "warn"
+	end
+	return "good"
+end
+
+-- "5-hour session", "Week · Fable", "2 h window".
+function M.window_label(window: any): string
+	local label: string
+	if window.kind == "session" then
+		label = T.window.session
+	elseif window.kind == "week" then
+		label = T.window.week
+	else
+		local seconds = util.finite(window.seconds)
+		label = if seconds ~= nil then T.window.hours(math.round(seconds / 3600)) else "Window"
+	end
+	if type(window.model) == "string" and window.model ~= "" then
+		label ..= " · " .. window.model
+	end
+	return label
+end
+
+local STATES: { [string]: { label: string, level: Level } } = {
+	ok = { label = T.state.ok, level = "good" },
+	["no-session"] = { label = T.state.no_session, level = "muted" },
+	["token-expired"] = { label = T.state.token_expired, level = "bad" },
+	["not-logged-in"] = { label = T.state.not_logged_in, level = "bad" },
+	["no-credentials"] = { label = T.state.no_credentials, level = "warn" },
+	["not-configured"] = { label = T.state.not_configured, level = "muted" },
+	timeout = { label = T.state.timeout, level = "warn" },
+	error = { label = T.state.error, level = "bad" },
+}
+
+local SIMPLE_HINTS: { [string]: string } = {
+	["keychain-denied"] = T.hint.keychain_denied,
+	["unreadable-login"] = T.hint.unreadable_login,
+	["api-key-login"] = T.hint.api_key_login,
+	["openrouter-key-missing"] = T.hint.openrouter_key_missing,
+	["rate-limited"] = T.hint.rate_limited,
+	network = T.hint.network,
+	["bad-response"] = T.hint.bad_response,
+	["too-many-accounts"] = T.hint.too_many,
+	["invalid-header"] = T.hint.invalid_header,
+}
+
+-- The label, level and hint of a source record (`limits`, `credits` or a
+-- balance); `kind` is "limits", "credits" or "balance". Hermes stateText.
+function M.state_text(source: any, kind: string, vendor: any): StateText
+	local state = if type(source) == "table" then source.state else nil
+	local entry = if state == nil then { label = T.state.not_read, level = "muted" :: Level } else STATES[state] or STATES.error
+	local hint: string? = nil
+	local codex = vendor == "codex"
+	if state == "no-session" then
+		hint = T.hint.no_session
+	elseif state == "token-expired" then
+		hint = if codex then T.hint.token_expired.codex else T.hint.token_expired.claude
+	elseif state == "not-logged-in" then
+		hint = if codex then T.hint.not_logged_in.codex else T.hint.not_logged_in.claude
+	elseif state == "not-configured" and kind == "credits" then
+		hint = T.hint.not_configured
+	elseif state == "timeout" then
+		hint = T.hint.timeout
+	end
+	local reason = if type(source) == "table" then source.reason else nil
+	if type(reason) == "string" then
+		local simple = SIMPLE_HINTS[reason]
+		if simple ~= nil then
+			hint = simple
+		elseif reason == "admin-key-missing" then
+			hint = T.hint.admin_key_missing(if type(source.key_name) == "string" then source.key_name else "the Admin key")
+		elseif reason == "http" then
+			hint = T.hint.http(source.http_status)
+		elseif reason == "key-rejected" then
+			hint = T.hint.key_rejected(source.http_status)
+		elseif reason == "invalid-config" then
+			hint = T.hint.invalid_config(if type(source.field) == "string" then source.field else T.hint.unknown_field)
+		end
+	end
+	return { label = entry.label, level = if reason == "rate-limited" then "warn" else entry.level, hint = hint }
+end
+
+-- "Anthropic", or with `short` "Claude"; unknown vendors read "Invalid account".
+function M.vendor_name(vendor: any, short: boolean?): string
+	if vendor == "claude" then
+		return if short then "Claude" else "Anthropic"
+	elseif vendor == "codex" then
+		return if short then "Codex" else "OpenAI Codex"
+	elseif vendor == "openrouter" then
+		return "OpenRouter"
+	end
+	return "Invalid account"
+end
+
+-- "Anthropic · Main" (or "Claude · Main" with `short`).
+function M.account_name(account: any, short: boolean?): string
+	local label = account.label
+	return M.vendor_name(account.vendor, short) .. " · " .. (if type(label) == "string" then label else tostring(account.id))
+end
+
+-- Where a payload account's limits or credits come from (no paths).
+function M.source_description(account: any, kind: string): string
+	local limits = if type(account.limits) == "table" then account.limits else {}
+	if
+		type(account.vendor) ~= "string"
+		or limits.reason == "invalid-config"
+		or limits.reason == "too-many-accounts"
+	then
+		return T.source.config
+	end
+	if kind == "limits" then
+		return if account.vendor == "claude"
+			then T.source.claude_limits(limits.store)
+			else T.source.codex_limits(limits.store)
+	end
+	local credits = if type(account.credits) == "table" then account.credits else {}
+	return if credits.provider == "anthropic"
+		then T.source.anthropic_credits(credits.key_name)
+		else T.source.openai_credits(credits.key_name)
+end
+
+-- The hint of a payload config issue `{field, reason}`.
+function M.issue_hint(issue: any): string
+	local field = if type(issue.field) == "string" then issue.field else T.hint.unknown_field
+	local reason = issue.reason
+	if reason == "not-a-list" then
+		return T.hint.config_not_list(field)
+	elseif reason == "unknown-key" then
+		return T.hint.config_unknown_key(field)
+	elseif reason == "invalid-value" then
+		return T.hint.config_invalid_value(field)
+	elseif reason == "invalid-json" then
+		return T.hint.config_invalid_json
+	elseif reason == "storage-error" then
+		return T.hint.storage_error
+	end
+	return T.hint.config_invalid(field)
+end
+
+-- "12 s", "3 min", "5 h", "2 d" (Hermes `ago`).
+function M.ago(seconds: number): string
+	local s = math.max(0, seconds)
+	if s < 60 then
+		return tostring(math.floor(s)) .. " s"
+	elseif s < 3600 then
+		return tostring(math.floor(s / 60)) .. " min"
+	elseif s < 86400 then
+		return tostring(math.floor(s / 3600)) .. " h"
+	end
+	return tostring(math.floor(s / 86400)) .. " d"
+end
+
+local function parse(iso: any): number?
+	if type(iso) ~= "string" then
+		return nil
+	end
+	return util.parse_iso(iso)
+end
+
+function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
+	-- "18:59" within a day of `now`, else "Tue 18:59", in local time.
+	local function reset(iso: any): string?
+		local t = parse(iso)
+		if t == nil then
+			return nil
+		end
+		local lt = localtime(t)
+		local clock = string.format("%02d:%02d", lt.hour, lt.min)
+		if math.abs(t - now) < 86400 then
+			return clock
+		end
+		return (WEEKDAYS[lt.wday] or "?") .. " " .. clock
+	end
+
+	-- "Nov 10", in local time.
+	local function cycle(iso: any): string?
+		local t = parse(iso)
+		if t == nil then
+			return nil
+		end
+		local lt = localtime(t)
+		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day)
+	end
+
+	-- How long ago `iso` was ("3 min"), or nil when it is no time.
+	local function since(iso: any): string?
+		local t = parse(iso)
+		return if t ~= nil then M.ago(now - t) else nil
+	end
+
+	-- "in 1 d 18 h", "in 45 min", "in 0 min" (Hermes `countdown`).
+	local function countdown(iso: any): string
+		local t = parse(iso) or now
+		local minutes = math.max(0, math.floor((t - now) / 60))
+		local days, hours, mins = minutes // 1440, (minutes // 60) % 24, minutes % 60
+		local parts: { string } = {}
+		if days > 0 then
+			table.insert(parts, tostring(days) .. " d")
+		end
+		if hours > 0 then
+			table.insert(parts, tostring(hours) .. " h")
+		end
+		if days == 0 and mins > 0 then
+			table.insert(parts, tostring(mins) .. " min")
+		end
+		return "in " .. (if #parts > 0 then table.concat(parts, " ") else "0 min")
+	end
+
+	-- "resets Tue 18:59", or nil without a reset time.
+	local function resets_suffix(iso: any): string?
+		local text = reset(iso)
+		return if text ~= nil then T.resets(text) else nil
+	end
+
+	return {
+		now = now,
+		money = M.money,
+		number = M.number,
+		currency = M.currency,
+		reset = reset,
+		cycle = cycle,
+		ago = M.ago,
+		since = since,
+		countdown = countdown,
+		resets_suffix = resets_suffix,
+		level = M.level,
+		window_label = M.window_label,
+		state_text = M.state_text,
+		vendor_name = M.vendor_name,
+		account_name = M.account_name,
+		source_description = M.source_description,
+		issue_hint = M.issue_hint,
+	}
+end
+
+return M

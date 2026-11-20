@@ -1,0 +1,10 @@
+{
+  "five_hour": null,
+  "seven_day": {"utilization": 89.0, "resets_at": "2026-11-04T17:59:00+00:00"},
+  "seven_day_cobalt": {"utilization": 1.0, "resets_at": "2026-11-04T17:59:00Z"},
+  "limits": [
+    {"kind": "weekly_all", "percent": 89, "resets_at": "2026-11-04T17:59:00Z"},
+    {"kind": "weekly_scoped", "percent": 1, "resets_at": "2026-11-04T17:59:00Z", "scope": {"model": {"display_name": "Fable"}}}
+  ],
+  "extra_usage": {"is_enabled": true, "monthly_limit": 10.0, "used_credits": 0.0, "currency": "EUR"}
+}

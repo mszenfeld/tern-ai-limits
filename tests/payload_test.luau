@@ -1,0 +1,210 @@
+-- The K4 payload (port of tests/test_payload.py).
+
+local t = require("./support/t")
+local fixture = require("./support/fixture")
+local util = require("../lib/util")
+local settings_mod = require("../lib/settings")
+local payload = require("../lib/payload")
+local engine_mod = require("../lib/engine")
+
+local NOW = fixture.NOW
+
+local function parse(raw: any): any
+	return settings_mod.parse(raw, fixture.HOME, function()
+		return nil
+	end, function()
+		return false
+	end)
+end
+
+local function build(settings: any, cache: any, opts: any?): any
+	local o = opts or {}
+	return payload.build(settings, cache, o.now or NOW, o.refreshing == true, o.openrouter_available == true, o.extra or {})
+end
+
+local function with(base: any, changes: any): any
+	local copy = table.clone(base)
+	for key, value in changes do
+		copy[key] = if value == "nil" then nil else value
+	end
+	return copy
+end
+
+-- The scenario's settings and the cache after one forced refresh.
+local function refreshed(): (any, any)
+	local sc = fixture.scenario()
+	local engine = engine_mod.Engine.new(sc.deps, sc.store)
+	engine:refresh("force")
+	return parse(sc.raw), engine.cache
+end
+
+local function empty_cache(): any
+	return { schema = 1, sources = {} }
+end
+
+t.test("payload: summary ties, future resets, rounding and failed sources", function()
+	local settings = parse(fixture.scenario().raw)
+	local early, late = util.iso_utc(NOW + 10), util.iso_utc(NOW + 20)
+	local attempted = util.iso_utc(NOW)
+	local function record(state: string, windows: any): any
+		return { vendor = "claude", state = state, attempted_at = attempted, windows = windows }
+	end
+	local function window(used: number, reset: string?): any
+		return { kind = "week", used_pct = used, reset_at = reset }
+	end
+	local cache = {
+		schema = 1,
+		sources = {
+			["claude:limits"] = record("ok", {
+				window(89, late),
+				window(89, early),
+				window(12.34, nil),
+				window(10, util.iso_utc(NOW)),
+			}),
+			["claude-ent:limits"] = record("no-session", { window(50, util.iso_utc(NOW + 5)) }),
+			["claude-alt:limits"] = record("error", { window(99, util.iso_utc(NOW + 1)) }),
+			openrouter = { vendor = "openrouter", state = "error", balance_usd = 100.0 },
+		},
+	}
+	local out = build(settings, cache)
+	t.eq(out.summary.tightest.reset_at, early)
+	t.eq(out.summary.tightest.remaining_pct, 11.0)
+	t.eq(out.summary.next_reset.account_id, "claude-ent")
+	t.eq(out.summary.next_reset.remaining_pct, nil)
+	t.eq(out.summary.next_reset.reset_at, util.iso_utc(NOW + 5))
+	t.eq(out.accounts[1].limits.windows[3].remaining_pct, 87.7)
+	t.eq(out.accounts[1].limits.windows[3].used_pct, 12.3)
+	t.eq(out.summary.openrouter_usd, nil)
+	t.eq(out.balances[1].balance_usd, 100.0)
+end)
+
+t.test("payload: an empty cache has null unread sources and the configured balance", function()
+	local settings = parse(fixture.scenario().raw)
+	local out = build(settings, empty_cache(), { refreshing = true })
+	t.truthy(out.refreshing)
+	t.truthy(out.due)
+	t.eq(out.updated_at, nil)
+	t.eq(out.accounts[1].limits.state, nil)
+	t.eq(out.accounts[1].credits.state, nil)
+	t.eq(out.accounts[1].limits.windows, {})
+	t.eq(out.accounts[1].limits.store, nil)
+	t.eq(out.accounts[3].credits.state, "not-configured")
+	t.eq(out.accounts[3].credits.provider, "anthropic")
+	t.eq(out.accounts[6].credits, nil)
+	t.eq(out.balances[1].state, nil)
+	t.eq(out.balances[1].id, "openrouter")
+	t.eq(out.summary.tightest, nil)
+	t.eq(out.summary.next_reset, nil)
+	t.eq(out.summary.credits, nil)
+	t.eq(out.summary.openrouter_usd, nil)
+	t.eq(out.config_issues, { { field = "intervals.costs", reason = "invalid-value" } })
+end)
+
+t.test("payload: current settings control order, labels and vendor matching", function()
+	local settings, cache = refreshed()
+	local entries = settings.entries
+	local changed = with(settings, {
+		entries = { with(entries[5], { label = "Renamed" }), with(entries[1], { vendor = "codex" }) },
+	})
+	local out = build(changed, cache)
+	t.eq({ out.accounts[1].id, out.accounts[2].id }, { "codex", "claude" })
+	t.eq(out.accounts[1].label, "Renamed")
+	t.eq(out.accounts[2].plan, nil)
+	t.eq(out.accounts[2].limits.state, nil)
+	t.eq(out.accounts[2].credits.state, nil)
+	t.eq(out.summary.providers, 1)
+	t.eq(out.summary.tightest.account_id, "codex")
+	t.truthy(out.due)
+end)
+
+t.test("payload: due skips Keychain denials and timeouts but not HTTP timeouts", function()
+	local settings, cache = refreshed()
+	local later = NOW + 86400
+	for _, case in { { "no-credentials", "keychain-denied" }, { "timeout", "keychain-timeout" } } do
+		for _, record in cache.sources do
+			record.state = case[1]
+			record.reason = case[2]
+		end
+		t.falsy(build(settings, cache, { now = later }).due, case[2])
+		cache.sources["claude:limits"].state = "timeout"
+		cache.sources["claude:limits"].reason = nil
+		t.truthy(build(settings, cache, { now = later }).due, case[2])
+	end
+end)
+
+t.test("payload: OpenRouter auto mode uses the cache and false hides it", function()
+	local settings, cache = refreshed()
+	for _, case in { { nil, 1 }, { false, 0 }, { true, 1 } } do
+		local changed = with(settings, { openrouter = if case[1] == nil then "nil" else case[1] })
+		t.eq(#build(changed, cache).balances, case[2], tostring(case[1]))
+	end
+	local auto = with(settings, { openrouter = "nil", entries = {} })
+	local out = build(auto, empty_cache())
+	t.eq(out.balances, {})
+	t.falsy(out.due)
+end)
+
+t.test("payload: an auto-detected OpenRouter key is due without a cached record", function()
+	local settings = with(parse(fixture.scenario().raw), { entries = {}, openrouter = "nil" })
+	local out = build(settings, empty_cache(), { openrouter_available = true })
+	t.eq(#out.balances, 1)
+	t.eq(out.balances[1].id, "openrouter")
+	t.eq(out.balances[1].state, nil)
+	t.truthy(out.due)
+	local hidden = build(with(settings, { openrouter = false }), empty_cache(), { openrouter_available = true })
+	t.eq(hidden.balances, {})
+	t.falsy(hidden.due)
+end)
+
+t.test("payload: invalid-only accounts and no sources", function()
+	local settings = parse({
+		accounts = { { id = "bad", vendor = "codex", credits = { cycle_day = 0 } } },
+		openrouter = false,
+	})
+	local out = build(settings, empty_cache())
+	t.eq(out.accounts[1].vendor, "codex")
+	t.eq(out.accounts[1].limits.reason, "invalid-config")
+	t.eq(out.accounts[1].limits.field, "credits.grant_usd")
+	t.eq(out.summary.accounts, 0)
+	t.eq(out.summary.providers, 0)
+	t.falsy(out.due)
+end)
+
+t.test("payload: extra issues follow the settings issues", function()
+	local settings = parse({ accounts = {}, intervals = { windows = 1 } })
+	local out = build(settings, empty_cache(), { extra = { { field = "kv.json", reason = "storage-error" } } })
+	t.eq(out.config_issues, {
+		{ field = "intervals.windows", reason = "invalid-value" },
+		{ field = "kv.json", reason = "storage-error" },
+	})
+	t.eq(out.kind, "ai-limits/status")
+	t.eq(out.schema, 1)
+	t.eq(out.version, "0.1.0")
+	t.eq(out.generated_at, "2026-11-02T13:49:00Z")
+end)
+
+-- tern.kv hands lists back with a protected metatable (its JSON array tag),
+-- which table.clone refuses; the payload must build from such a cache.
+t.test("payload: builds from lists with a protected metatable", function()
+	local function tagged(list: { any }): { any }
+		return setmetatable(list, { __metatable = "json array" })
+	end
+	local settings = parse({ accounts = { { id = "claude", vendor = "claude", label = "Main" } }, openrouter = false })
+	local cache = {
+		schema = 1,
+		updated_at = "2026-11-02T13:49:00Z",
+		sources = {
+			["claude:limits"] = {
+				vendor = "claude",
+				state = "ok",
+				attempted_at = "2026-11-02T13:49:00Z",
+				fetched_at = "2026-11-02T13:49:00Z",
+				windows = tagged({ { kind = "week", used_pct = 40, reset_at = "2026-11-05T00:00:00Z" } }),
+				ignored_fields = tagged({ "spend", "weekly_scoped_shares" }),
+			},
+		},
+	}
+	local out = build(settings, cache)
+	t.eq(out.accounts[1].limits.ignored_fields, { "spend", "weekly_scoped_shares" })
+	t.eq(out.accounts[1].limits.windows[1].remaining_pct, 60)
+end)

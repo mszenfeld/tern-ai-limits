@@ -1,0 +1,308 @@
+{
+  "kind": "ai-limits/status",
+  "schema": 1,
+  "version": "0.1.0",
+  "generated_at": "2026-11-02T13:49:00Z",
+  "updated_at": "2026-11-02T13:49:00Z",
+  "due": false,
+  "refreshing": false,
+  "accounts": [
+    {
+      "id": "claude",
+      "vendor": "claude",
+      "label": "Main",
+      "plan": "Max 20x",
+      "limits": {
+        "state": "no-session",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "field": null,
+        "store": "keychain",
+        "windows": [
+          {
+            "kind": "week",
+            "model": null,
+            "seconds": null,
+            "used_pct": 89.0,
+            "remaining_pct": 11.0,
+            "reset_at": "2026-11-04T17:59:00Z"
+          },
+          {
+            "kind": "week",
+            "model": "Fable",
+            "seconds": null,
+            "used_pct": 1.0,
+            "remaining_pct": 99.0,
+            "reset_at": "2026-11-04T17:59:00Z"
+          }
+        ],
+        "banked_resets": null,
+        "extra_usage": {
+          "used": 0.0,
+          "limit": 10.0,
+          "currency": "EUR"
+        },
+        "codex_credits": null,
+        "ignored_fields": [
+          "seven_day_cobalt"
+        ]
+      },
+      "credits": {
+        "state": "ok",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "provider": "anthropic",
+        "key_name": "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
+        "grant_usd": 200.0,
+        "spent_usd": 58.0,
+        "remaining_usd": 142.0,
+        "over_grant": false,
+        "cycle_start": "2026-10-10T00:00:00Z",
+        "cycle_end": "2026-11-10T00:00:00Z",
+        "data_as_of": "2026-11-02T10:00:00Z"
+      }
+    },
+    {
+      "id": "claude-work",
+      "vendor": "claude",
+      "label": "Work",
+      "plan": null,
+      "limits": {
+        "state": "token-expired",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": null,
+        "field": null,
+        "store": null,
+        "windows": [],
+        "banked_resets": null,
+        "extra_usage": null,
+        "codex_credits": null,
+        "ignored_fields": []
+      },
+      "credits": {
+        "state": "no-credentials",
+        "reason": "admin-key-missing",
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": null,
+        "provider": "anthropic",
+        "key_name": "AI_LIMITS_WORK_ADMIN_KEY",
+        "grant_usd": 100.0,
+        "spent_usd": null,
+        "remaining_usd": null,
+        "over_grant": null,
+        "cycle_start": "2026-11-01T00:00:00Z",
+        "cycle_end": "2026-12-01T00:00:00Z",
+        "data_as_of": null
+      }
+    },
+    {
+      "id": "claude-ent",
+      "vendor": "claude",
+      "label": "Enterprise",
+      "plan": "Enterprise",
+      "limits": {
+        "state": "ok",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "field": null,
+        "store": "keychain",
+        "windows": [],
+        "banked_resets": null,
+        "extra_usage": null,
+        "codex_credits": null,
+        "ignored_fields": [
+          "spend_limit"
+        ]
+      },
+      "credits": {
+        "state": "not-configured",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "provider": "anthropic",
+        "key_name": null,
+        "grant_usd": null,
+        "spent_usd": null,
+        "remaining_usd": null,
+        "over_grant": null,
+        "cycle_start": null,
+        "cycle_end": null,
+        "data_as_of": null
+      }
+    },
+    {
+      "id": "claude-alt",
+      "vendor": "claude",
+      "label": "Alt",
+      "plan": null,
+      "limits": {
+        "state": "error",
+        "reason": "rate-limited",
+        "http_status": 429,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": null,
+        "field": null,
+        "store": null,
+        "windows": [],
+        "banked_resets": null,
+        "extra_usage": null,
+        "codex_credits": null,
+        "ignored_fields": []
+      },
+      "credits": {
+        "state": "not-configured",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "provider": "anthropic",
+        "key_name": null,
+        "grant_usd": null,
+        "spent_usd": null,
+        "remaining_usd": null,
+        "over_grant": null,
+        "cycle_start": null,
+        "cycle_end": null,
+        "data_as_of": null
+      }
+    },
+    {
+      "id": "codex",
+      "vendor": "codex",
+      "label": "Main",
+      "plan": "Pro",
+      "limits": {
+        "state": "ok",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "field": null,
+        "store": "file",
+        "windows": [
+          {
+            "kind": "week",
+            "model": null,
+            "seconds": null,
+            "used_pct": 22.0,
+            "remaining_pct": 78.0,
+            "reset_at": "2026-11-08T11:50:00Z"
+          }
+        ],
+        "banked_resets": 2,
+        "extra_usage": null,
+        "codex_credits": null,
+        "ignored_fields": []
+      },
+      "credits": {
+        "state": "ok",
+        "reason": null,
+        "http_status": null,
+        "attempted_at": "2026-11-02T13:49:00Z",
+        "fetched_at": "2026-11-02T13:49:00Z",
+        "provider": "openai",
+        "key_name": "AI_LIMITS_OPENAI_ADMIN_KEY",
+        "grant_usd": 200.0,
+        "spent_usd": 237.0,
+        "remaining_usd": 0.0,
+        "over_grant": true,
+        "cycle_start": "2026-10-28T00:00:00Z",
+        "cycle_end": "2026-11-28T00:00:00Z",
+        "data_as_of": null
+      }
+    },
+    {
+      "id": "broken",
+      "vendor": null,
+      "label": "broken",
+      "plan": null,
+      "limits": {
+        "state": "error",
+        "reason": "invalid-config",
+        "http_status": null,
+        "attempted_at": null,
+        "fetched_at": null,
+        "field": "vendor",
+        "store": null,
+        "windows": [],
+        "banked_resets": null,
+        "extra_usage": null,
+        "codex_credits": null,
+        "ignored_fields": []
+      },
+      "credits": null
+    }
+  ],
+  "balances": [
+    {
+      "id": "openrouter",
+      "vendor": "openrouter",
+      "label": "OpenRouter",
+      "state": "ok",
+      "reason": null,
+      "http_status": null,
+      "attempted_at": "2026-11-02T13:49:00Z",
+      "fetched_at": "2026-11-02T13:49:00Z",
+      "key_name": "AI_LIMITS_OPENROUTER_KEY",
+      "balance_usd": 9.6
+    }
+  ],
+  "config_issues": [
+    {
+      "field": "intervals.costs",
+      "reason": "invalid-value"
+    }
+  ],
+  "summary": {
+    "tightest": {
+      "account_id": "claude",
+      "vendor": "claude",
+      "label": "Main",
+      "kind": "week",
+      "model": null,
+      "seconds": null,
+      "remaining_pct": 11.0,
+      "reset_at": "2026-11-04T17:59:00Z"
+    },
+    "next_reset": {
+      "account_id": "claude",
+      "vendor": "claude",
+      "label": "Main",
+      "kind": "week",
+      "model": null,
+      "seconds": null,
+      "reset_at": "2026-11-04T17:59:00Z"
+    },
+    "credits": {
+      "remaining_usd": 142.0,
+      "grant_usd": 400.0,
+      "parts": [
+        {
+          "account_id": "claude",
+          "vendor": "claude",
+          "label": "Main",
+          "remaining_usd": 142.0
+        },
+        {
+          "account_id": "codex",
+          "vendor": "codex",
+          "label": "Main",
+          "remaining_usd": 0.0
+        }
+      ]
+    },
+    "openrouter_usd": 9.6,
+    "accounts": 5,
+    "providers": 2
+  }
+}
