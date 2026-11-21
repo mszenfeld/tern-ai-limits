@@ -155,9 +155,10 @@ attempts stop for that source until you press Refresh.
   and OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is
   a grid of cards: one per account, with each usage window's value and bar and
   then the API credits (a failed read shows its state in the card's head), and
-  one for the OpenRouter balance. The grid has up to four columns, fewer as
-  the window narrows (`panel.css` switches at 1600, 1200 and 800 px), and it
-  fills rows evenly: four cards draw as one row or 2 × 2, never 3 + 1.
+  one for the OpenRouter balance. Cards come in rows of at most four, as
+  even as the count allows (five cards are 3 + 2), and a row wraps by the
+  panel's own width, not the window's: four cards draw as one row, 2 × 2 or
+  one column, never 3 + 1.
   **Details** lists every source with what it reads, its state and when it
   was read, and under the table a hint for anything that needs you; the tab's
   count says how many do.

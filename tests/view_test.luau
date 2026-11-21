@@ -334,21 +334,41 @@ local function id_of(tree: any, key: string, root: string?): string?
 	return nil
 end
 
-t.test("view: the cards form one grid inside the centered page", function()
+-- Each grid row as its card keys, a pair in brackets: "[a b] [c d]".
+local function grid_rows(out: any): { string }
+	local rows = {}
+	for _, row in find_key(out.main, "view").c do
+		t.eq(row.k, "row")
+		t.eq(row.p.wrap, true, "rows wrap by the panel's width")
+		local parts = {}
+		for _, child in row.c do
+			if child.k == "row" then
+				t.eq(child.p.role, "ai-limits.pair")
+				t.eq(child.p.wrap, true, "a pair wraps too")
+				local pair = {}
+				for _, card in child.c do
+					table.insert(pair, card.p.key)
+				end
+				table.insert(parts, "[" .. table.concat(pair, " ") .. "]")
+			else
+				table.insert(parts, child.p.key)
+			end
+		end
+		table.insert(rows, row.p.mark .. ": " .. table.concat(parts, " "))
+	end
+	return rows
+end
+
+t.test("view: the cards sit in even rows inside the centered page", function()
 	local payload = golden()
 	local out = render(payload, "overview")
-	local page = find_key(out.main, "page")
-	t.eq(page.p.role, "ai-limits.page")
+	t.eq(find_key(out.main, "page").p.role, "ai-limits.page")
 	t.eq(find_key(out.dock, "page").p.role, "ai-limits.page", "the legend lines up with the page")
-	local cards = find_key(out.main, "view")
-	t.eq(cards.p.role, "ai-limits.cards")
-	t.eq(cards.p.mark, "7", "the card count picks the columns in panel.css")
-	local keys = {}
-	for _, card in cards.c do
-		t.eq(card.k, "card")
-		table.insert(keys, card.p.key)
-	end
-	t.eq(table.concat(keys, " "), "claude claude-work claude-ent claude-alt codex broken openrouter")
+	t.eq(find_key(out.main, "view").p.role, "ai-limits.cards")
+	t.eq(grid_rows(out), {
+		"4: [claude claude-work] [claude-ent claude-alt]",
+		"3: codex broken openrouter",
+	}, "seven cards: a row of four in two pairs, then three")
 	t.eq(id_of(out.main, "tabs"), view_module.TABS_ID, "the block's select handler matches the tab strip's id")
 	local work = find_key(out.main, "claude-work")
 	t.eq(work.p["end"], (id_of(out.main, "claude-work") :: string) .. ".status", "the head's end names the badge")
@@ -356,10 +376,19 @@ t.test("view: the cards form one grid inside the centered page", function()
 	t.eq(find_key(work, "status").p.text, "token expired")
 	t.eq(find_key(out.main, "claude").p["end"], nil, "a working account has no badge")
 
-	for i = 1, 4 do
-		table.insert(payload.accounts, deep_copy(payload.accounts[1]))
+	payload.accounts = { payload.accounts[1], payload.accounts[2], payload.accounts[5] }
+	t.eq(grid_rows(render(payload, "overview")), { "4: [claude claude-work] [codex openrouter]" }, "the user's four cards")
+	for n, sizes in {
+		[1] = { 1 },
+		[3] = { 3 },
+		[5] = { 3, 2 },
+		[6] = { 3, 3 },
+		[8] = { 4, 4 },
+		[9] = { 3, 3, 3 },
+		[10] = { 4, 3, 3 },
+	} do
+		t.eq(view_module.row_sizes(n), sizes, tostring(n) .. " cards")
 	end
-	t.eq(find_key(render(payload, "overview").main, "view").p.mark, "many", "more than nine cards")
 end)
 
 t.test("view: the credits tile says why there is no estimate", function()

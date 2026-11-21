@@ -2,10 +2,10 @@
 -- The AI Limits panel (block `ai-limits.panel`): the K4 payload as a page of
 -- Tern nodes. A head row, a stats strip of what is known, Overview/Details
 -- tabs, the active view, and the key legend in the dock. The page and the
--- legend sit in a centered column (role `ai-limits.page`), and Overview lays
--- the accounts and the OpenRouter balance out as a card grid (role
--- `ai-limits.cards`); panel.css sizes both from the window's width. `new(ui)`
--- takes `tern.ui`, so tests can render the view with a stub.
+-- legend sit in a centered column (role `ai-limits.page`). Overview lays the
+-- accounts and the OpenRouter balance out in rows of at most four cards that
+-- wrap by the panel's own width (panel.css). `new(ui)` takes `tern.ui`, so
+-- tests can render the view with a stub.
 
 local format = require("./format")
 local util = require("./util")
@@ -34,12 +34,15 @@ local VALUE_TOKEN: { [string]: string } = { bad = "error", warn = "warning", mut
 
 local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
 
--- Roles panel.css styles: the centered column and the card grid. The grid
--- carries its card count as `mark` (1–9, else "many"), so the sheet can pick
--- columns that fill rows evenly.
+-- Roles panel.css styles: the centered column and the card rows. A row of
+-- four holds two pairs, so it breaks into 2 × 2 before one column; a row's
+-- `mark` is its card count.
 local PAGE_ROLE = "ai-limits.page"
 local CARDS_ROLE = "ai-limits.cards"
+local ROW_ROLE = "ai-limits.row"
+local PAIR_ROLE = "ai-limits.pair"
 local VIEW_ID = "main.page.view"
+local ROW_MAX = 4
 
 local function list(value: any): { any }
 	return if type(value) == "table" then value else {}
@@ -128,6 +131,17 @@ local M = {}
 
 -- The node id of the tab strip, for the block's `select` events.
 M.TABS_ID = "main.page.tabs"
+
+-- How many cards each row of the grid holds: rows of at most four, as even
+-- as the count allows (5 → 3 + 2, 7 → 4 + 3, 9 → 3 + 3 + 3).
+function M.row_sizes(count: number): { number }
+	local rows = math.ceil(count / ROW_MAX)
+	local sizes: { number } = {}
+	for i = 1, rows do
+		sizes[i] = count // rows + (if i <= count % rows then 1 else 0)
+	end
+	return sizes
+end
 
 function M.new(ui: UI): View
 	local function note(key: string, text: string, token: string?): Node
@@ -443,21 +457,56 @@ function M.new(ui: UI): View
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	-- The cards, accounts then balances, in one grid; panel.css picks its
-	-- columns from the window's width and the card count.
+	-- The cards, accounts then balances, in rows of `M.row_sizes`. Rows are
+	-- wrapping rows: panel.css gives every card a 340 px basis, so a row
+	-- breaks where the panel's width runs out, and a row of four breaks
+	-- between its two pairs first.
 	local function grid(accounts: { any }, balances: { any }, f: F): Node
-		local cards: { Node } = {}
+		local entries: { { account: any, balance: any, key: string } } = {}
 		local used: { [string]: boolean } = {}
 		for i, account in accounts do
-			local key = node_key(used, if type(account.id) == "string" then account.id else "account-" .. tostring(i))
-			table.insert(cards, account_card(account, key, VIEW_ID .. "." .. key, f))
+			local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
+			table.insert(entries, { account = account, key = node_key(used, id) })
 		end
 		for i, balance in balances do
-			local key = node_key(used, if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i))
-			table.insert(cards, balance_card(balance, key, f))
+			local id = if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i)
+			table.insert(entries, { balance = balance, key = node_key(used, id) })
 		end
-		local mark = if #cards <= 9 then tostring(#cards) else "many"
-		return ui.node("col", { key = "view", gap = "md", role = CARDS_ROLE, mark = mark }, cards)
+		local function card(i: number, parent: string): Node
+			local entry = entries[i]
+			return if entry.account ~= nil
+				then account_card(entry.account, entry.key, parent .. "." .. entry.key, f)
+				else balance_card(entry.balance, entry.key, f)
+		end
+		local function wrapping(props: { [string]: any }, children: { Node }): Node
+			props.wrap, props.gap, props.align = true, "md", "stretch"
+			return ui.node("row", props, children)
+		end
+
+		local rows: { Node } = {}
+		local first = 1
+		for r, size in M.row_sizes(#entries) do
+			local key = "r" .. tostring(r)
+			local id = VIEW_ID .. "." .. key
+			local children: { Node } = {}
+			if size == ROW_MAX then
+				for p = 1, 2 do
+					local pair = "p" .. tostring(p)
+					local at = first + 2 * (p - 1)
+					table.insert(
+						children,
+						wrapping({ key = pair, role = PAIR_ROLE }, { card(at, id .. "." .. pair), card(at + 1, id .. "." .. pair) })
+					)
+				end
+			else
+				for i = first, first + size - 1 do
+					table.insert(children, card(i, id))
+				end
+			end
+			table.insert(rows, wrapping({ key = key, role = ROW_ROLE, mark = tostring(size) }, children))
+			first += size
+		end
+		return ui.node("col", { key = "view", gap = "md", role = CARDS_ROLE }, rows)
 	end
 
 	local function overview(payload: Payload, balances: { any }, f: F): Node
