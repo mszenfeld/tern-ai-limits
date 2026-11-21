@@ -126,8 +126,8 @@ local panel_block: BlockDef<Panel> = {
 	title = function(_panel)
 		return format.text.title
 	end,
-	view = function(panel, _cx)
-		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), engine.refreshing)
+	view = function(panel, cx)
+		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), engine.refreshing, cx.cols)
 	end,
 	key = function(panel, key, cx)
 		if key.ctrl or key.alt or key.meta then

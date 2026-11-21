@@ -62,16 +62,14 @@ M.text = {
 	refreshing = "Refreshing",
 	tabs = { overview = "Overview", details = "Details" },
 	updated = function(ago: string): string
-		return "Updated " .. ago .. " ago"
+		return "updated " .. ago .. " ago"
 	end,
-	not_read = "Not read yet",
+	not_read = "not read yet",
 	tile = { tightest = "Tightest limit", credits = "API credits", next_reset = "Next reset", none = "—" },
 	left = "left",
 	of = function(x: string): string
 		return "of " .. x
 	end,
-	section = { subscriptions = "Subscriptions", balance = "Balance" },
-	payg = "pay-as-you-go",
 	counts = function(accounts: number, providers: number): string
 		return plural(accounts, "account", "accounts") .. " · " .. plural(providers, "provider", "providers")
 	end,
@@ -97,7 +95,9 @@ M.text = {
 		expires = function(d: string): string
 			return "expires " .. d
 		end,
-		tile_none = "not configured",
+		keys_missing = function(n: number): string
+			return plural(n, "Admin key", "Admin keys") .. " missing"
+		end,
 		part = function(name: string, amount: string): string
 			return name .. " " .. amount
 		end,

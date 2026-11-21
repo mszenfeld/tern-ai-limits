@@ -78,6 +78,12 @@ local ui = {
 		p.text = text
 		return node("button", p)
 	end,
+	kv = function(items)
+		for i, item in items do
+			assert(#item == 2, "kv: item " .. i .. " is not a key and a value")
+		end
+		return node("kv", { items = items })
+	end,
 	table = function(cols, rows, opts)
 		local p = if opts ~= nil then table.clone(opts) else {}
 		local ids = {}
@@ -148,8 +154,8 @@ local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
 
-local function render(payload: any, tab: string, refreshing: boolean?): any
-	return view.render(payload, { tab = tab }, fmt(payload), refreshing == true)
+local function render(payload: any, tab: string, refreshing: boolean?, cols: number?): any
+	return view.render(payload, { tab = tab }, fmt(payload), refreshing == true, cols)
 end
 
 local function deep_copy(value: any): any
@@ -168,7 +174,7 @@ t.test("view: overview of the golden payload", function()
 	local out = render(payload, "overview")
 	for _, text in {
 		"AI Limits",
-		"Updated 0 s ago",
+		"updated 0 s ago",
 		"Tightest limit",
 		"11%",
 		"Claude · Main · Week",
@@ -189,9 +195,7 @@ t.test("view: overview of the golden payload", function()
 		"No usage windows reported for this login.",
 		"2 resets banked",
 		"Extra usage: 0 EUR of 10 EUR",
-		"Response also had: seven_day_cobalt",
 		"Invalid account entry (vendor).",
-		"pay-as-you-go",
 	} do
 		t.truthy(contains(out.main, text), text)
 	end
@@ -200,8 +204,11 @@ t.test("view: overview of the golden payload", function()
 	local tabs = find_key(out.main, "tabs")
 	t.eq(tabs.k, "tabs")
 	t.eq(tabs.p.active, "overview")
-	t.eq(find_key(out.main, "stats").k, "stats")
-	t.eq(#find_key(out.main, "stats").p.items, 4)
+	local stats = find_key(out.main, "stats")
+	t.eq(stats.k, "stats")
+	t.eq(#stats.p.items, 4)
+	t.eq(stats.p.items[4].label, "OpenRouter")
+	t.eq(stats.p.items[4].value, "$9.60")
 	t.eq(find_key(out.main, "view").k, "col")
 	t.eq(out.dock.k, "col", "dock root is a container")
 	t.truthy(contains(out.dock, "views") and contains(out.dock, "refresh") and contains(out.dock, "close"), "legend")
@@ -210,7 +217,10 @@ t.test("view: overview of the golden payload", function()
 	t.eq(find_key(out.main, "claude").p.icon, "provider-anthropic")
 	t.eq(find_key(out.main, "claude").p.meta, "Max 20x")
 	t.eq(find_key(out.main, "codex").p.icon, "provider-openai")
-	t.eq(find_key(out.main, "openrouter").p.icon, "provider:openrouter")
+	t.eq(find_key(out.main, "openrouter"), nil, "the balance is a stats tile, not a card")
+	t.falsy(contains(find_key(out.main, "claude-ent"), "API credits"), "credits that are not configured stay off the card")
+	t.falsy(contains(out.main, "Response also had"), "response extras are a Details hint")
+	t.eq(tabs.p.items[2].label, { { t = "Details " }, { t = "5", s = "warning" } }, "attention count")
 	local refresh = find_key(out.main, "refresh")
 	t.eq(refresh.p.actions, { click = "refresh" })
 	t.eq(refresh.p.keys, { "r" })
@@ -223,7 +233,7 @@ t.test("view: details lists every source with states and hints", function()
 	t.eq(tbl.k, "table")
 	t.eq(#tbl.p.rows, 14, "6 accounts × 2, a balance and a config issue")
 	t.eq(tbl.p.rows[1].id, "claude:limits")
-	t.eq(tbl.p.rows[1].cells[1], "Anthropic · Main — limits")
+	t.eq(tbl.p.rows[1].cells[1], { text = "Anthropic · Main — limits", icon = "provider-anthropic" })
 	t.eq(tbl.p.rows[1].cells[3].dot, "muted")
 	t.eq(tbl.p.rows[14].id, "config:intervals.costs")
 	for _, text in {
@@ -237,11 +247,15 @@ t.test("view: details lists every source with states and hints", function()
 		"Claude OAuth usage endpoint · login from macOS Keychain",
 		"ChatGPT backend wham/usage · login from auth.json",
 		"OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)",
+		"Response also had: seven_day_cobalt",
 	} do
 		t.truthy(contains(out.main, text), text)
 	end
 	t.eq(find_key(out.main, "tabs").p.active, "details")
 	t.falsy(contains(out, "/Users/"), "no paths")
+	local hints = find_key(out.main, "hints")
+	t.eq(hints.k, "kv")
+	t.eq(hints.p.items[1], { "Anthropic · Main — limits", format.text.hint.no_session .. " Response also had: seven_day_cobalt" })
 end)
 
 t.test("view: loading, empty and settings states", function()
@@ -263,6 +277,7 @@ t.test("view: loading, empty and settings states", function()
 	t.eq(none.p.icon, "gauge")
 	t.eq(none.p.tone, nil)
 	t.eq(none.c[1].p.actions, { click = "settings" })
+	t.eq(find_key(render(empty, "overview").main, "stats"), nil, "nothing to sum up: no stats strip")
 
 	empty.config_issues = { { field = "config.json", reason = "invalid-json" } }
 	local bad = find_key(render(empty, "overview").main, "view")
@@ -293,9 +308,62 @@ t.test("view: duplicate ids, a zero grant and odd values render", function()
 	t.truthy(find_key(out.main, "claude_2") ~= nil, "second claude card keyed apart")
 	t.truthy(contains(out.main, "27% left"), "R11 whole percent")
 	local credits = find_key(find_key(out.main, "claude"), "credits")
-	t.eq(find_key(credits, "meter").p.value, nil, "no meter value without a positive grant")
+	t.eq(find_key(credits, "bar"), nil, "no bar without a positive grant")
 	t.truthy(contains(credits, "≈ $142.00 of $0.00"), "amounts still shown")
 	render(payload, "details")
+end)
+
+-- The card keys of each grid row, "·" for a padding column.
+local function grid_rows(out: any): { string }
+	local rows = {}
+	for _, row in find_key(out.main, "view").c do
+		local keys = {}
+		for _, cell in row.c do
+			t.eq(cell.p.grow, 1, "every cell grows")
+			t.eq(cell.p.basis, 0, "from zero, so cells share the row equally")
+			table.insert(keys, if cell.k == "card" then cell.p.key else "·")
+		end
+		table.insert(rows, table.concat(keys, " "))
+	end
+	return rows
+end
+
+t.test("view: the card grid takes its columns from the pane's width", function()
+	local payload = golden()
+	t.eq(grid_rows(render(payload, "overview", false, 90)), {
+		"claude claude-work claude-ent",
+		"claude-alt codex broken",
+	}, "a 1440 px window: three columns")
+	t.eq(grid_rows(render(payload, "overview", false, 151)), {
+		"claude claude-work claude-ent claude-alt",
+		"codex broken · ·",
+	}, "at most four columns; the last row is padded")
+	t.eq(#grid_rows(render(payload, "overview", false, 30)), 6, "one column when narrow")
+	t.eq(view_module.columns(151, 2), 2, "no more columns than cards")
+	t.eq(view_module.columns(55, 3), 2, "a 900 px window: two columns")
+	local wide = render(payload, "overview", false, 151)
+	local work = find_key(wide.main, "claude-work")
+	t.eq(work.p["end"], "main.view.r1.claude-work.status", "the head's end names the badge by its full id")
+	t.eq(find_key(work, "status").k, "badge")
+	t.eq(find_key(work, "status").p.text, "token expired")
+	t.eq(find_key(wide.main, "claude").p["end"], nil, "a working account has no badge")
+end)
+
+t.test("view: the credits tile says why there is no estimate", function()
+	local payload = golden()
+	payload.summary.credits = nil
+	local tile = find_key(render(payload, "overview").main, "stats").p.items[3]
+	t.eq(tile.label, "API credits")
+	t.eq(tile.value, "—")
+	t.eq(tile.sub, { { t = "1 Admin key missing", s = "warning" } })
+	for _, account in payload.accounts do
+		if type(account.credits) == "table" then
+			account.credits.state = "not-configured"
+		end
+	end
+	local items = find_key(render(payload, "overview").main, "stats").p.items
+	t.eq(#items, 3, "no credits configured: no credits tile")
+	t.eq(items[3].label, "OpenRouter")
 end)
 
 t.test("widgets: ring view of each golden account", function()
@@ -335,8 +403,8 @@ t.test("widgets: hover card rows", function()
 	local card = widgets.view(payload, "claude", f).card
 	t.eq(card[1], { label = "5-hour session", text = "no session", tone = "muted" })
 	t.eq(card[2], { label = "Week", text = "11% left · resets Wed 17:59", tone = "error" })
-	t.eq(card[3], { label = "Week · Fable", text = "99% left · resets Wed 17:59", tone = "accent" })
-	t.eq(card[4], { label = "API credits", text = "≈ $142.00 of $200.00 · expires Nov 10", tone = "accent" })
+	t.eq(card[3], { label = "Week · Fable", text = "99% left · resets Wed 17:59" }, "a healthy window is not colored")
+	t.eq(card[4], { label = "API credits", text = "≈ $142.00 of $200.00 · expires Nov 10" })
 	t.eq(card[5], {
 		id = "refresh",
 		label = "Updated",
@@ -345,10 +413,8 @@ t.test("widgets: hover card rows", function()
 	})
 	t.eq(#card, 5)
 	local work = widgets.view(payload, "claude-work", f).card
-	t.eq(work[1].label, "API credits")
-	t.truthy(string.find(work[1].text, "no credentials · Store AI_LIMITS_WORK_ADMIN_KEY", 1, true), work[1].text)
-	t.eq(work[2].label, "Status")
-	t.eq(work[2].tone, "error")
+	t.eq(work[1], { label = "API credits", text = "no credentials", tone = "warn" }, "the state, short enough to fit")
+	t.eq(work[2], { label = "Status", text = "token expired", tone = "error" })
 	t.eq(work[3].id, "refresh")
 	local ent = widgets.view(payload, "claude-ent", f).card
 	t.eq(#ent, 1, "not-configured credits and ok limits add no rows")

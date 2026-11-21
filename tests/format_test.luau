@@ -70,7 +70,7 @@ t.test("format: reset, cycle and ago in local time", function()
 	t.eq(f.ago(-5), "0 s")
 	t.eq(f.since("2026-11-02T13:46:00Z"), "3 min")
 	t.eq(f.since(nil), nil)
-	t.eq(format.text.updated("3 min"), "Updated 3 min ago")
+	t.eq(format.text.updated("3 min"), "updated 3 min ago")
 end)
 
 t.test("format: local time comes from the injected converter", function()

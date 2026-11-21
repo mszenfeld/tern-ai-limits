@@ -1,27 +1,41 @@
 --!strict
 -- The AI Limits panel (block `ai-limits.panel`): the K4 payload as a page of
--- Tern nodes. Head row, stats strip, Overview/Details tabs, the active view,
--- and the key legend in the dock. `new(ui)` takes `tern.ui`, so tests can
--- render the view with a stub.
+-- Tern nodes. A head row, a stats strip of what is known, Overview/Details
+-- tabs, the active view, and the key legend in the dock. Overview lays the
+-- accounts out as a grid of cards with as many columns as the pane's width
+-- holds. `new(ui)` takes `tern.ui`, so tests can render the view with a stub.
 
 local format = require("./format")
 local util = require("./util")
 
 type UI = typeof(tern.ui)
 type F = format.F
+type Level = format.Level
 type Payload = { [string]: any }
 
 -- The panel's own state: which tab shows.
 export type PanelState = { tab: string }
 
 export type View = {
-	render: (payload: Payload, state: PanelState, f: F, refreshing: boolean) -> BlockView,
+	render: (payload: Payload, state: PanelState, f: F, refreshing: boolean, cols: number?) -> BlockView,
 }
 
 local T = format.text
 local VIEW_TONE = format.VIEW_TONE
 
+-- The span token of a value at a level: only what needs attention is colored.
+local VALUE_TOKEN: { [string]: string } = { bad = "error", warn = "warning", muted = "muted" }
+
 local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
+
+-- The card grid. `cx.cols` counts the block's own sans cells (about 14 px),
+-- and Tern sends it when the block opens, not on every later resize. So the
+-- columns come from it, and each row also wraps a card that would get
+-- narrower than CARD_MIN.
+local CARD_CELLS = 26
+local CARD_MIN = "24ch"
+local MAX_COLUMNS = 4
+local DEFAULT_COLS = 90
 
 local function list(value: any): { any }
 	return if type(value) == "table" then value else {}
@@ -49,31 +63,97 @@ local function unique(used: { [string]: boolean }, base: string): string
 	return key
 end
 
--- A node key from an account or balance id: node ids join keys with ".",
--- so characters outside [A-Za-z0-9_:-] become "_".
+-- A node key from an account id: node ids join keys with ".", so characters
+-- outside [A-Za-z0-9_:-] become "_".
 local function node_key(used: { [string]: boolean }, id: string): string
 	return unique(used, (string.gsub(id, "[^%w_:%-]", "_")))
 end
 
+local function provider_icon(vendor: any): string
+	return if vendor == "claude"
+		then "provider-anthropic"
+		elseif vendor == "codex" then "provider-openai"
+		elseif vendor == "openrouter" then "provider:openrouter"
+		else "warn"
+end
+
+-- Whether a source's state asks the user to do something.
+local function needs_attention(state: format.StateText): boolean
+	return state.level == "bad" or state.level == "warn"
+end
+
+-- How many sources and settings need attention: the Details tab's count.
+local function attention(payload: Payload): number
+	local n = #list(payload.config_issues)
+	for _, account in list(payload.accounts) do
+		if needs_attention(format.state_text(account.limits, "limits", account.vendor)) then
+			n += 1
+		end
+		if type(account.credits) == "table" and needs_attention(format.state_text(account.credits, "credits", account.vendor)) then
+			n += 1
+		end
+	end
+	for _, balance in list(payload.balances) do
+		if needs_attention(format.state_text(balance, "balance", balance.vendor)) then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- Columns of the card grid for `count` cards in a pane `cols` cells wide.
+local function columns(cols: number, count: number): number
+	return math.clamp(math.min(count, cols // CARD_CELLS), 1, MAX_COLUMNS)
+end
+
 local M = {}
+
+M.columns = columns
 
 function M.new(ui: UI): View
 	local function note(key: string, text: string, token: string?): Node
 		return ui.node("text", { key = key, spans = { ui.span(text, token or "muted") } })
 	end
 
-	-- A labeled meter row: a fixed-width label, then the bar with its value
-	-- and an optional dimmer total.
-	local function meter_row(key: string, label: Node, value: number?, text: string, total: string?, level: format.Level): Node
-		return ui.node("row", { key = key, gap = "md" }, {
-			with(label, { key = "label", truncate = "end", min = { w = "20ch" }, max = { w = "20ch" } }),
-			ui.node("meter", { key = "meter", value = value, label = text, total = total, tone = VIEW_TONE[level] }),
-		})
+	-- A value in mono, colored by its level, with a muted suffix
+	-- ("12% left  resets Wed 18:59").
+	local function value_spans(text: string, level: Level, suffix: string?): { Span }
+		local token = VALUE_TOKEN[level]
+		local spans = { ui.span(text, if token ~= nil then "mono " .. token else "mono") }
+		if suffix ~= nil then
+			table.insert(spans, ui.span("  " .. suffix, "mono muted"))
+		end
+		return spans
+	end
+
+	-- One level: the label and its value on a line, the bar under them when
+	-- there is a value to draw.
+	local function gauge(key: string, label: Node, value: number?, spans: { Span }, level: Level): Node
+		local children: { Node } = {
+			ui.node("row", { key = "line", justify = "between", align = "baseline", gap = "md" }, {
+				with(label, { key = "label", truncate = "end" }),
+				ui.node("text", { key = "value", spans = spans }),
+			}),
+		}
+		if value ~= nil then
+			table.insert(children, ui.node("meter", { key = "bar", value = value, size = "md", tone = VIEW_TONE[level] }))
+		end
+		return ui.node("col", { key = key, gap = "xs" }, children)
+	end
+
+	local function label(text: string, title: string?): Node
+		return ui.node("text", { spans = { ui.span(text) }, title = title or text })
 	end
 
 	local function head(payload: Payload, f: F, refreshing: boolean): Node
+		local summary = if type(payload.summary) == "table" then payload.summary else {}
+		local facts: { string } = {}
+		local accounts = util.finite(summary.accounts) or 0
+		if accounts > 0 then
+			table.insert(facts, T.counts(accounts, util.finite(summary.providers) or 0))
+		end
 		local since = f.since(payload.updated_at)
-		local meta = "   " .. (if since ~= nil then T.updated(since) else T.not_read)
+		table.insert(facts, if since ~= nil then T.updated(since) else T.not_read)
 		local controls: { Node } = {}
 		if refreshing then
 			table.insert(controls, with(ui.badge(T.refreshing, "pending"), { key = "busy" }))
@@ -88,30 +168,15 @@ function M.new(ui: UI): View
 				actions = { click = "refresh" },
 			})
 		)
+		local meta = "   " .. table.concat(facts, " · ")
 		return ui.node("row", { key = "head", justify = "between", align = "center" }, {
 			ui.node("text", { key = "title", spans = { ui.span(T.title, "title"), ui.span(meta, "muted") } }),
 			ui.node("row", { key = "end", gap = "sm", align = "center" }, controls),
 		})
 	end
 
-	-- The four tiles of Hermes' OverviewPanel.
-	local function stats(payload: Payload, f: F): Node
-		local summary = if type(payload.summary) == "table" then payload.summary else {}
-		local items: { { [string]: any } } = {}
-
-		local tightest = summary.tightest
-		local pct = if type(tightest) == "table" then util.finite(tightest.remaining_pct) else nil
-		if pct ~= nil then
-			table.insert(items, {
-				label = T.tile.tightest,
-				value = { ui.span(tostring(math.round(pct)) .. "%"), ui.span(" " .. T.left, "muted") },
-				sub = format.account_name(tightest, true) .. " · " .. format.window_label(tightest),
-				tone = VIEW_TONE[format.level(pct)],
-			})
-		else
-			table.insert(items, { label = T.tile.tightest, value = T.tile.none, tone = VIEW_TONE.muted })
-		end
-
+	-- The credits tile: the summed estimate, else why there is none.
+	local function credits_tile(payload: Payload, summary: { [string]: any }, f: F): { [string]: any }?
 		local credits = summary.credits
 		if type(credits) == "table" then
 			local per_vendor: { [string]: number } = {}
@@ -126,123 +191,190 @@ function M.new(ui: UI): View
 					else format.vendor_name(part.vendor, true)
 				table.insert(parts, T.credits.part(name, f.money(part.remaining_usd)))
 			end
-			table.insert(items, {
+			return {
 				label = T.tile.credits,
 				value = {
 					ui.span(T.credits.approximate(f.money(credits.remaining_usd))),
 					ui.span(" " .. T.of(f.money(credits.grant_usd)), "muted"),
 				},
-				sub = if #parts > 0 then table.concat(parts, " · ") else T.credits.tile_none,
+				sub = table.concat(parts, " · "),
 				title = T.credits.tip,
-			})
-		else
-			table.insert(items, {
-				label = T.tile.credits,
-				value = T.tile.none,
-				sub = T.credits.tile_none,
-				title = T.credits.tip,
-			})
+			}
+		end
+		local configured, missing = 0, 0
+		for _, account in list(payload.accounts) do
+			local c = account.credits
+			if type(c) == "table" and c.state ~= "not-configured" then
+				configured += 1
+				if c.reason == "admin-key-missing" then
+					missing += 1
+				end
+			end
+		end
+		if configured == 0 then
+			return nil
+		end
+		local sub: { Span } = if missing > 0
+			then { ui.span(T.credits.keys_missing(missing), "warning") }
+			else { ui.span(T.credits.not_connected) }
+		return { label = T.tile.credits, value = T.tile.none, tone = VIEW_TONE.muted, sub = sub, title = T.credits.tip }
+	end
+
+	-- At most four tiles, each only when the payload has something for it.
+	local function stats(payload: Payload, f: F): Node?
+		local summary = if type(payload.summary) == "table" then payload.summary else {}
+		local items: { { [string]: any } } = {}
+
+		if #list(payload.accounts) > 0 then
+			local tightest = summary.tightest
+			local pct = if type(tightest) == "table" then util.finite(tightest.remaining_pct) else nil
+			if pct ~= nil then
+				table.insert(items, {
+					label = T.tile.tightest,
+					value = { ui.span(tostring(math.round(pct)) .. "%"), ui.span(" " .. T.left, "muted") },
+					sub = format.account_name(tightest, true) .. " · " .. format.window_label(tightest),
+					tone = VIEW_TONE[format.level(pct)],
+				})
+			else
+				table.insert(items, { label = T.tile.tightest, value = T.tile.none, tone = VIEW_TONE.muted })
+			end
+
+			local reset = summary.next_reset
+			if type(reset) == "table" then
+				table.insert(items, {
+					label = T.tile.next_reset,
+					value = f.reset(reset.reset_at) or T.tile.none,
+					sub = format.vendor_name(reset.vendor, true)
+						.. " · "
+						.. format.window_label(reset)
+						.. " · "
+						.. f.countdown(reset.reset_at),
+				})
+			else
+				table.insert(items, { label = T.tile.next_reset, value = T.tile.none, tone = VIEW_TONE.muted })
+			end
+
+			local credits = credits_tile(payload, summary, f)
+			if credits ~= nil then
+				table.insert(items, credits)
+			end
 		end
 
-		local balance = util.finite(summary.openrouter_usd)
-		table.insert(items, {
-			label = format.vendor_name("openrouter"),
-			value = if balance ~= nil then f.money(balance) else T.tile.none,
-			sub = T.balance.account,
-		})
-
-		local reset = summary.next_reset
-		if type(reset) == "table" then
-			table.insert(items, {
-				label = T.tile.next_reset,
-				value = f.reset(reset.reset_at) or T.tile.none,
-				sub = format.vendor_name(reset.vendor, true)
-					.. " · "
-					.. format.window_label(reset)
-					.. " · "
-					.. f.countdown(reset.reset_at),
-			})
-		else
-			table.insert(items, { label = T.tile.next_reset, value = T.tile.none })
+		local balance = list(payload.balances)[1]
+		if balance ~= nil then
+			local amount = util.finite(balance.balance_usd)
+			if balance.state == "ok" and amount ~= nil then
+				table.insert(items, { label = format.vendor_name("openrouter"), value = f.money(amount), sub = T.balance.account })
+			else
+				local state = format.state_text(balance, "balance", balance.vendor)
+				table.insert(items, {
+					label = format.vendor_name("openrouter"),
+					value = T.tile.none,
+					tone = VIEW_TONE.muted,
+					sub = { ui.span(state.label, VALUE_TOKEN[state.level]) },
+					title = state.hint,
+				})
+			end
 		end
 
+		if #items == 0 then
+			return nil
+		end
 		return ui.node("stats", { key = "stats", items = items })
 	end
 
-	local function tabs(state: PanelState): Node
-		return ui.node("tabs", {
-			key = "tabs",
-			active = state.tab,
-			items = {
-				{ id = "overview", label = T.tabs.overview },
-				{ id = "details", label = T.tabs.details },
-			},
-		})
+	local function tabs(state: PanelState, payload: Payload): Node
+		local count = attention(payload)
+		local details: { Span } = if count > 0
+			then { ui.span(T.tabs.details .. " "), ui.span(tostring(count), "warning") }
+			else { ui.span(T.tabs.details) }
+		local items: { { id: string, label: Spans } } = {
+			{ id = "overview", label = T.tabs.overview },
+			{ id = "details", label = details },
+		}
+		return ui.node("tabs", { key = "tabs", active = state.tab, items = items })
 	end
 
-	-- The credits rows of an account card (Hermes creditsRow).
-	local function credits_rows(children: { Node }, account: any, f: F)
+	-- The credits of an account card (Hermes creditsRow): the estimate with
+	-- its bar, or the state; then the notes that go with it.
+	local function credits_rows(body: { Node }, account: any, f: F)
 		local credits = account.credits
 		local state = format.state_text(credits, "credits", account.vendor)
 		local remaining, grant = util.finite(credits.remaining_usd), util.finite(credits.grant_usd)
 		local ratio: number? = nil
-		local text = T.credits.not_connected
+		local level: Level = "muted"
+		local spans: { Span }
 		if remaining ~= nil and grant ~= nil then
-			text = T.credits.value(f.money(remaining), f.money(grant))
 			if grant > 0 then
-				ratio = math.min(1, remaining / grant)
+				ratio = math.clamp(remaining / grant, 0, 1)
+				level = format.level((ratio :: number) * 100)
 			end
+			local cycle = f.cycle(credits.cycle_end)
+			spans = value_spans(
+				T.credits.value(f.money(remaining), f.money(grant)),
+				level,
+				if cycle ~= nil then T.credits.expires(cycle) else nil
+			)
+		else
+			spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 		end
-		local level: format.Level = if ratio ~= nil then format.level(ratio * 100) else "muted"
-		local cycle = f.cycle(credits.cycle_end)
-		local label = ui.node("text", { spans = { ui.span(T.credits.row, "muted") }, title = T.credits.tip })
-		table.insert(
-			children,
-			meter_row("credits", label, ratio, text, if cycle ~= nil then T.credits.expires(cycle) else nil, level)
-		)
+		table.insert(body, gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level))
 		if remaining == 0 and grant ~= nil then
-			table.insert(children, note("zero", T.credits.zero))
+			table.insert(body, note("zero", T.credits.zero))
 		end
 		if state.hint ~= nil then
-			table.insert(children, note("credits-hint", state.hint))
+			table.insert(body, note("credits-hint", state.hint))
 		end
 	end
 
-	-- One account as a card (Hermes accountGroup).
-	local function account_card(account: any, key: string, f: F): Node
+	-- One account as a card (Hermes accountGroup): its usage windows, then
+	-- its API credits, then notes. A failed read puts the state in a badge at
+	-- the head's end and its hint in the body.
+	local function account_card(account: any, key: string, id: string, f: F): Node
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
-		local children: { Node } = {}
+		local body: { Node } = {}
+
+		local status: Node? = nil
+		if limits.state ~= "ok" and limits.state ~= "no-session" then
+			local state = format.state_text(limits, "limits", account.vendor)
+			status = with(ui.badge(state.label, VIEW_TONE[state.level]), { key = "status" })
+			if state.hint ~= nil then
+				table.insert(body, note("status-hint", state.hint))
+			end
+		end
+
 		if limits.state == "no-session" then
-			local label = ui.node("text", { spans = { ui.span(T.window.session) } })
-			table.insert(children, meter_row("session", label, nil, T.no_session, nil, "muted"))
+			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
 		end
 		for i, window in windows do
 			local pct = util.finite(window.remaining_pct)
-			local name = format.window_label(window)
-			local label = ui.node("text", { spans = { ui.span(name) }, title = name })
+			local level: Level = format.level(pct)
+			local text = if pct ~= nil then T.pct_left(pct) else T.no_session
 			table.insert(
-				children,
-				meter_row(
+				body,
+				gauge(
 					"w" .. tostring(i),
-					label,
+					label(format.window_label(window)),
 					if pct ~= nil then pct / 100 else nil,
-					if pct ~= nil then T.pct_left(pct) else T.no_session,
-					f.resets_suffix(window.reset_at),
-					format.level(pct)
+					value_spans(text, level, f.resets_suffix(window.reset_at)),
+					level
 				)
 			)
 		end
 		if limits.state == "ok" and #windows == 0 then
-			table.insert(children, note("no-windows", T.limits.no_windows))
+			table.insert(body, note("no-windows", T.limits.no_windows))
 		end
-		if type(account.credits) == "table" then
-			credits_rows(children, account, f)
+
+		local credits = account.credits
+		if type(credits) == "table" and credits.state ~= "not-configured" then
+			credits_rows(body, account, f)
 		end
+
 		local extra = limits.extra_usage
 		if type(extra) == "table" then
 			local used = f.currency(extra.used, extra.currency)
-			table.insert(children, note("extra", T.extra_usage(used, f.currency(extra.limit, extra.currency))))
+			table.insert(body, note("extra", T.extra_usage(used, f.currency(extra.limit, extra.currency))))
 		end
 		local codex = limits.codex_credits
 		if type(codex) == "table" then
@@ -250,132 +382,129 @@ function M.new(ui: UI): View
 				then T.unlimited
 				elseif util.finite(codex.balance) == nil then T.tile.none
 				else f.number(codex.balance)
-			table.insert(children, note("codex-credits", T.codex_credits(value)))
+			table.insert(body, note("codex-credits", T.codex_credits(value)))
 		end
 		local banked = util.finite(limits.banked_resets)
 		if account.vendor == "codex" and banked ~= nil then
-			table.insert(children, note("banked", T.banked(banked), "success"))
+			table.insert(body, note("banked", T.banked(banked), "success"))
 		end
-		local ignored = list(limits.ignored_fields)
-		if #ignored > 0 then
-			local names: { string } = {}
-			for _, name in ignored do
-				table.insert(names, tostring(name))
-			end
-			table.insert(children, note("ignored", T.limits.also_had(table.concat(names, ", "))))
-		end
-		if limits.state ~= "ok" and limits.state ~= "no-session" then
-			local state = format.state_text(limits, "limits", account.vendor)
-			table.insert(children, note("status", state.hint or state.label, VIEW_TONE[state.level]))
-		end
-		local icon = if account.credits == nil
-			then "warn"
-			elseif account.vendor == "claude" then "provider-anthropic"
-			else "provider-openai"
-		return ui.card(format.account_name(account), children, {
-			key = key,
-			icon = icon,
-			meta = if type(account.plan) == "string" then account.plan else nil,
-		})
-	end
 
-	local function balance_card(balance: any, key: string, f: F): Node
-		local state = format.state_text(balance, "balance", balance.vendor)
-		local amount = util.finite(balance.balance_usd)
-		local value = if amount ~= nil
-			then ui.span(f.money(amount), "title mono")
-			else ui.span(state.label, VIEW_TONE[state.level])
-		local children: { Node } = { ui.node("text", { key = "value", spans = { value } }) }
-		if state.hint ~= nil then
-			table.insert(children, note("hint", state.hint))
-		end
-		return ui.card(format.vendor_name(balance.vendor), children, {
+		local props: { [string]: any } = {
 			key = key,
-			icon = "provider:openrouter",
-			meta = T.balance.account,
-		})
+			icon = if account.credits == nil then "warn" else provider_icon(account.vendor),
+			meta = if type(account.plan) == "string" then account.plan else nil,
+		}
+		if status ~= nil then
+			table.insert(body, status)
+			props["end"] = id .. ".status"
+		end
+		return ui.card(format.account_name(account), body, props)
 	end
 
 	local function edit_settings(): Node
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	local function overview(payload: Payload, f: F): Node
-		local accounts = list(payload.accounts)
-		local balances = list(payload.balances)
-		if #accounts == 0 and #balances == 0 then
-			local issues = list(payload.config_issues)
-			if #issues > 0 then
-				return ui.node("empty", {
-					key = "view",
-					tone = "error",
-					icon = "warn",
-					title = T.empty.attention,
-					text = format.issue_hint(issues[1]),
-				}, { edit_settings() })
-			end
-			return ui.node("empty", { key = "view", icon = "gauge", title = T.empty.title, text = T.empty.body }, {
-				edit_settings(),
-			})
+	-- The account cards in rows of `columns` equal cells; empty growing
+	-- columns fill the last row so every card keeps the same width.
+	local function grid(accounts: { any }, f: F, cols: number): Node
+		local n = columns(cols, #accounts)
+		local keys: { string } = {}
+		local used: { [string]: boolean } = {}
+		for i, account in accounts do
+			keys[i] = node_key(used, if type(account.id) == "string" then account.id else "account-" .. tostring(i))
 		end
+		local rows: { Node } = {}
+		for first = 1, #accounts, n do
+			local row_key = "r" .. tostring(#rows + 1)
+			local cells: { Node } = {}
+			for i = first, first + n - 1 do
+				local account = accounts[i]
+				if account ~= nil then
+					local id = "main.view." .. row_key .. "." .. keys[i]
+					local card = account_card(account, keys[i], id, f)
+					table.insert(cells, with(card, { grow = 1, basis = 0, min = { w = CARD_MIN } }))
+				else
+					table.insert(cells, ui.node("col", { key = unique(used, "pad"), grow = 1, basis = 0 }))
+				end
+			end
+			table.insert(rows, ui.node("row", { key = row_key, gap = "md", align = "stretch", wrap = true }, cells))
+		end
+		return ui.node("col", { key = "view", gap = "md" }, rows)
+	end
 
-		local children: { Node } = {}
+	local function overview(payload: Payload, f: F, cols: number): Node
+		local accounts = list(payload.accounts)
 		if #accounts > 0 then
-			local summary = if type(payload.summary) == "table" then payload.summary else {}
-			local counts = T.counts(util.finite(summary.accounts) or 0, util.finite(summary.providers) or 0)
-			local used: { [string]: boolean } = {}
-			local cards: { Node } = {}
-			for i, account in accounts do
-				local key = node_key(used, if type(account.id) == "string" then account.id else "account-" .. tostring(i))
-				table.insert(cards, account_card(account, key, f))
-			end
-			local head = { ui.span(T.section.subscriptions, "strong"), ui.span("  " .. counts, "muted") }
-			table.insert(children, with(ui.section(head, cards), { key = "subscriptions" }))
+			return grid(accounts, f, cols)
 		end
-		if #balances > 0 then
-			local used: { [string]: boolean } = {}
-			local cards: { Node } = {}
-			for i, balance in balances do
-				local key = node_key(used, if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i))
-				table.insert(cards, balance_card(balance, key, f))
-			end
-			local head = { ui.span(T.section.balance, "strong"), ui.span("  " .. T.payg, "muted") }
-			table.insert(children, with(ui.section(head, cards), { key = "balance" }))
+		local issues = list(payload.config_issues)
+		if #issues > 0 then
+			return ui.node("empty", {
+				key = "view",
+				tone = "error",
+				icon = "warn",
+				title = T.empty.attention,
+				text = format.issue_hint(issues[1]),
+			}, { edit_settings() })
 		end
-		return ui.node("col", { key = "view", gap = "md" }, children)
+		return ui.node("empty", { key = "view", icon = "gauge", title = T.empty.title, text = T.empty.body }, {
+			edit_settings(),
+		})
 	end
 
 	-- Every source with its state, one table row each (Hermes DetailsPanel),
-	-- then the hints of the rows that have one.
+	-- then the hints of the rows that have one, keyed by their item.
 	local function details(payload: Payload, f: F): Node
 		local rows: { TableRow } = {}
-		local hints: { Node } = {}
+		local hints: { { Spans } } = {}
 		local used: { [string]: boolean } = {}
-		local function add(id: string, item: string, source: string, state: format.StateText, read: any)
-			local row_id = unique(used, id)
+		local function add(
+			id: string,
+			item: string,
+			icon: string,
+			source: string,
+			state: format.StateText,
+			read: any,
+			extra: string?
+		)
 			local cell: TextCell = { text = state.label, dot = VIEW_TONE[state.level], title = state.hint }
-			table.insert(rows, { id = row_id, cells = { item, source, cell, f.reset(read) or "" } })
-			if state.hint ~= nil then
-				local spans = { ui.span(item .. ": ", "strong"), ui.span(state.hint, "muted") }
-				table.insert(hints, ui.node("text", { key = "h" .. tostring(#hints + 1), spans = spans }))
+			table.insert(rows, {
+				id = unique(used, id),
+				cells = { { text = item, icon = icon } :: TextCell, source, cell, f.reset(read) or "" },
+			})
+			local hint = state.hint
+			if extra ~= nil then
+				hint = if hint ~= nil then hint .. " " .. extra else extra
+			end
+			if hint ~= nil then
+				table.insert(hints, { item, hint })
 			end
 		end
 
 		for i, account in list(payload.accounts) do
 			local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
 			local who = format.account_name(account)
+			local icon = if account.credits == nil then "warn" else provider_icon(account.vendor)
 			local limits = if type(account.limits) == "table" then account.limits else {}
+			local ignored: { string } = {}
+			for _, name in list(limits.ignored_fields) do
+				table.insert(ignored, tostring(name))
+			end
 			add(
 				id .. ":limits",
 				T.details.limits_item(who),
+				icon,
 				format.source_description(account, "limits"),
 				format.state_text(limits, "limits", account.vendor),
-				limits.fetched_at
+				limits.fetched_at,
+				if #ignored > 0 then T.limits.also_had(table.concat(ignored, ", ")) else nil
 			)
 			local credits = if type(account.credits) == "table" then account.credits else limits
 			add(
 				id .. ":credits",
 				T.details.credits_item(who),
+				icon,
 				format.source_description(account, "credits"),
 				format.state_text(credits, "credits", account.vendor),
 				credits.fetched_at
@@ -385,6 +514,7 @@ function M.new(ui: UI): View
 			add(
 				if type(balance.id) == "string" then balance.id else "openrouter",
 				format.vendor_name("openrouter"),
+				provider_icon("openrouter"),
 				T.source.openrouter(balance.key_name),
 				format.state_text(balance, "balance", balance.vendor),
 				balance.fetched_at
@@ -396,6 +526,7 @@ function M.new(ui: UI): View
 			add(
 				"config:" .. field,
 				if storage then T.details.storage_item(field) else T.details.config_item(field),
+				"gear",
 				if storage then T.source.storage else T.source.config,
 				{ label = T.state.error, level = "bad", hint = format.issue_hint(issue) },
 				nil
@@ -413,7 +544,7 @@ function M.new(ui: UI): View
 			with(ui.table(cols, rows, { empty = { ui.span(T.details.empty, "muted") } }), { key = "sources" }),
 		}
 		if #hints > 0 then
-			table.insert(children, with(ui.lines(hints), { key = "hints" }))
+			table.insert(children, with(ui.kv(hints), { key = "hints" }))
 		end
 		return ui.node("col", { key = "view", gap = "md" }, children)
 	end
@@ -427,17 +558,24 @@ function M.new(ui: UI): View
 		return ui.node("text", { key = "keys", spans = spans })
 	end
 
-	local function render(payload: Payload, state: PanelState, f: F, refreshing: boolean): BlockView
+	local function render(payload: Payload, state: PanelState, f: F, refreshing: boolean, cols: number?): BlockView
 		local current: Node
 		if payload.updated_at == nil and refreshing then
 			current = ui.node("shimmer", { key = "view", text = T.loading })
 		elseif state.tab == "details" then
 			current = details(payload, f)
 		else
-			current = overview(payload, f)
+			current = overview(payload, f, cols or DEFAULT_COLS)
 		end
+		local page: { Node } = { head(payload, f, refreshing) }
+		local strip = stats(payload, f)
+		if strip ~= nil then
+			table.insert(page, strip)
+		end
+		table.insert(page, tabs(state, payload))
+		table.insert(page, current)
 		return {
-			main = ui.node("col", { gap = "md" }, { head(payload, f, refreshing), stats(payload, f), tabs(state), current }),
+			main = ui.node("col", { gap = "md" }, page),
 			dock = ui.col({ legend() }),
 		}
 	end

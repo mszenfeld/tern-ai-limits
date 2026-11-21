@@ -17,6 +17,8 @@ export type Source = { payload: Payload }
 
 local T = format.text
 local CHROME_TONE = format.CHROME_TONE
+-- Card rows color only what needs attention, as the panel's values do.
+local ROW_TONE: { [string]: string } = { warn = "warn", bad = "error", muted = "muted" }
 
 -- The hover card keeps 32 rows and 200 characters per label and text.
 local MAX_ROWS = 32
@@ -30,11 +32,11 @@ local function list(value: any): { any }
 	return if type(value) == "table" then value else {}
 end
 
-local function row(label: string?, text: string, tone: string?): WidgetCardRow
+local function row(label: string?, text: string, level: format.Level): WidgetCardRow
 	return {
 		label = if label ~= nil then util.truncate(label, MAX_CHARS) else nil,
 		text = util.truncate(text, MAX_CHARS),
-		tone = tone,
+		tone = ROW_TONE[level],
 	}
 end
 
@@ -76,7 +78,7 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 
 	local session: WidgetCardRow? = nil
 	if limits.state == "no-session" then
-		session = row(T.window.session, T.no_session, CHROME_TONE.muted)
+		session = row(T.window.session, T.no_session, "muted")
 	end
 
 	local credits_row: WidgetCardRow? = nil
@@ -90,22 +92,21 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 			if cycle ~= nil then
 				text ..= " · " .. T.credits.expires(cycle)
 			end
-			local level = if grant > 0 then format.level(math.min(1, remaining / grant) * 100) else "muted"
+			local level: format.Level = if grant > 0 then format.level(math.min(1, remaining / grant) * 100) else "muted"
 			if credits.state ~= "ok" then
 				text ..= " · " .. state.label
 				level = state.level
 			end
-			credits_row = row(T.credits.row, text, CHROME_TONE[level])
+			credits_row = row(T.credits.row, text, level)
 		else
-			local text = if state.hint ~= nil then state.label .. " · " .. state.hint else state.label
-			credits_row = row(T.credits.row, text, CHROME_TONE[state.level])
+			credits_row = row(T.credits.row, state.label, state.level)
 		end
 	end
 
 	local status: WidgetCardRow? = nil
 	if limits.state ~= "ok" and limits.state ~= "no-session" then
 		local state = format.state_text(limits, "limits", account.vendor)
-		status = row(T.widget.status, state.hint or state.label, CHROME_TONE[state.level])
+		status = row(T.widget.status, state.label, state.level)
 	end
 
 	local fixed = (if session then 1 else 0) + (if credits_row then 1 else 0) + (if status then 1 else 0)
@@ -123,10 +124,10 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 		if suffix ~= nil then
 			text ..= " · " .. suffix
 		end
-		table.insert(rows, row(format.window_label(window), text, CHROME_TONE[format.level(pct)]))
+		table.insert(rows, row(format.window_label(window), text, format.level(pct)))
 	end
 	if #windows > shown then
-		table.insert(rows, row(nil, T.widget.more(#windows - shown), CHROME_TONE.muted))
+		table.insert(rows, row(nil, T.widget.more(#windows - shown), "muted"))
 	end
 	if credits_row then
 		table.insert(rows, credits_row)
