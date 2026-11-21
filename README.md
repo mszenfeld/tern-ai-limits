@@ -149,15 +149,18 @@ attempts stop for that source until you press Refresh.
 - **⇧⌘U** (Ctrl+Alt+Shift+U elsewhere), or **AI Limits: Show limits** in the
   palette, opens the panel as a glimpse over the current tab; a click outside
   it closes it, and ⇧⌘U again does too.
-- The panel's head shows the account count and when it last updated. Under
-  it, up to four tiles: Tightest limit and Next reset, then API credits when an
-  account has a credits block, and OpenRouter unless `openrouter` is `false`.
-  Then two tabs. **Overview** is a grid of cards, as many columns as the width
-  holds when the panel opens: one per account, with each usage window's value
-  and bar and then the API credits (a failed read shows its state in the
-  card's head), and one for the OpenRouter balance. **Details** lists every
-  source with what it reads, its state and when it was read, and under the
-  table a hint for anything that needs you; the tab's count says how many do.
+- The panel is a centered page at most 1400 px wide. Its head shows the
+  account count and when it last updated. Under it, up to four tiles: Tightest
+  limit and Next reset, then API credits when an account has a credits block,
+  and OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is
+  a grid of cards: one per account, with each usage window's value and bar and
+  then the API credits (a failed read shows its state in the card's head), and
+  one for the OpenRouter balance. The grid has up to four columns, fewer as
+  the window narrows (`panel.css` switches at 1600, 1200 and 800 px), and it
+  fills rows evenly: four cards draw as one row or 2 × 2, never 3 + 1.
+  **Details** lists every source with what it reads, its state and when it
+  was read, and under the table a hint for anything that needs you; the tab's
+  count says how many do.
 - Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, `r`
   refreshes, Esc or `q` closes.
 - **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a

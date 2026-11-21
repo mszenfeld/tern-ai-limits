@@ -1,0 +1,80 @@
+/* AI Limits panel (lib/view.luau). Tern installs this sheet in every window,
+   so every rule starts at the panel's own regions.
+
+   The page and the key legend sit in one centered column at most 1400px
+   wide. The card grid takes its columns from the window's width (a glimpse
+   covers most of the window) and from its card count, which the view sets as
+   data-mark (1-9, else "many"), so rows come out even: four cards draw as
+   4 or 2 x 2, never 3 + 1. Tern's @media knows only max-width; a card needs
+   about 340px. */
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'],
+.sf-dock[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'] {
+	width: 100%;
+	max-width: 1400px;
+	margin-left: auto;
+	margin-right: auto;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark] {
+	display: grid;
+	align-items: stretch;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] > .sf-card {
+	min-width: 0;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark='1'] {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark='2'] {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(
+	[data-role='ai-limits.cards'][data-mark='3'],
+	[data-role='ai-limits.cards'][data-mark='5'],
+	[data-role='ai-limits.cards'][data-mark='6'],
+	[data-role='ai-limits.cards'][data-mark='9']
+) {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* At most three columns: four cards make 2 x 2. */
+@media (max-width: 1599px) {
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark] {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark='1'] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.sf-main[data-surface='plugin.ai-limits.panel'] :is(
+		[data-role='ai-limits.cards'][data-mark='2'],
+		[data-role='ai-limits.cards'][data-mark='4']
+	) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/* At most two columns. */
+@media (max-width: 1199px) {
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark] {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark='1'] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* One column. */
+@media (max-width: 799px) {
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'][data-mark] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

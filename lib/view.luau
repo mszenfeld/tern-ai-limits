@@ -1,10 +1,11 @@
 --!strict
 -- The AI Limits panel (block `ai-limits.panel`): the K4 payload as a page of
 -- Tern nodes. A head row, a stats strip of what is known, Overview/Details
--- tabs, the active view, and the key legend in the dock. Overview lays the
--- accounts and the OpenRouter balance out as a grid of cards with as many
--- columns as the pane's width holds. `new(ui)` takes `tern.ui`, so tests can
--- render the view with a stub.
+-- tabs, the active view, and the key legend in the dock. The page and the
+-- legend sit in a centered column (role `ai-limits.page`), and Overview lays
+-- the accounts and the OpenRouter balance out as a card grid (role
+-- `ai-limits.cards`); panel.css sizes both from the window's width. `new(ui)`
+-- takes `tern.ui`, so tests can render the view with a stub.
 
 local format = require("./format")
 local util = require("./util")
@@ -17,10 +18,9 @@ type Payload = { [string]: any }
 -- The panel's own state: which tab shows.
 export type PanelState = { tab: string }
 
--- What a render needs besides the payload: whether a refresh runs, the
--- block's width in cells, and the `openrouter` setting (nil: read the balance
--- once a key is stored).
-export type RenderOpts = { refreshing: boolean, cols: number?, openrouter: boolean? }
+-- What a render needs besides the payload: whether a refresh runs, and the
+-- `openrouter` setting (nil: read the balance once a key is stored).
+export type RenderOpts = { refreshing: boolean, openrouter: boolean? }
 
 export type View = {
 	render: (payload: Payload, state: PanelState, f: F, opts: RenderOpts) -> BlockView,
@@ -34,14 +34,12 @@ local VALUE_TOKEN: { [string]: string } = { bad = "error", warn = "warning", mut
 
 local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
 
--- The card grid. `cx.cols` counts the block's own sans cells (about 14 px),
--- and Tern sends it when the block opens, not on every later resize. So the
--- columns come from it, and each row also wraps a card that would get
--- narrower than CARD_MIN.
-local CARD_CELLS = 26
-local CARD_MIN = "24ch"
-local MAX_COLUMNS = 4
-local DEFAULT_COLS = 90
+-- Roles panel.css styles: the centered column and the card grid. The grid
+-- carries its card count as `mark` (1–9, else "many"), so the sheet can pick
+-- columns that fill rows evenly.
+local PAGE_ROLE = "ai-limits.page"
+local CARDS_ROLE = "ai-limits.cards"
+local VIEW_ID = "main.page.view"
 
 local function list(value: any): { any }
 	return if type(value) == "table" then value else {}
@@ -126,14 +124,10 @@ local function balances_of(payload: Payload, openrouter: boolean?): { any }
 	return balances
 end
 
--- Columns of the card grid for `count` cards in a pane `cols` cells wide.
-local function columns(cols: number, count: number): number
-	return math.clamp(math.min(count, cols // CARD_CELLS), 1, MAX_COLUMNS)
-end
-
 local M = {}
 
-M.columns = columns
+-- The node id of the tab strip, for the block's `select` events.
+M.TABS_ID = "main.page.tabs"
 
 function M.new(ui: UI): View
 	local function note(key: string, text: string, token: string?): Node
@@ -449,45 +443,27 @@ function M.new(ui: UI): View
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	-- The cards in rows of `columns` equal cells: the accounts, then the
-	-- balances. Empty growing columns fill the last row so every card keeps
-	-- the same width.
-	local function grid(accounts: { any }, balances: { any }, f: F, cols: number): Node
-		local entries: { { account: any, balance: any, key: string } } = {}
+	-- The cards, accounts then balances, in one grid; panel.css picks its
+	-- columns from the window's width and the card count.
+	local function grid(accounts: { any }, balances: { any }, f: F): Node
+		local cards: { Node } = {}
 		local used: { [string]: boolean } = {}
 		for i, account in accounts do
-			local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
-			table.insert(entries, { account = account, key = node_key(used, id) })
+			local key = node_key(used, if type(account.id) == "string" then account.id else "account-" .. tostring(i))
+			table.insert(cards, account_card(account, key, VIEW_ID .. "." .. key, f))
 		end
 		for i, balance in balances do
-			local id = if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i)
-			table.insert(entries, { balance = balance, key = node_key(used, id) })
+			local key = node_key(used, if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i))
+			table.insert(cards, balance_card(balance, key, f))
 		end
-		local n = columns(cols, #entries)
-		local rows: { Node } = {}
-		for first = 1, #entries, n do
-			local row_key = "r" .. tostring(#rows + 1)
-			local cells: { Node } = {}
-			for i = first, first + n - 1 do
-				local entry = entries[i]
-				if entry ~= nil then
-					local card = if entry.account ~= nil
-						then account_card(entry.account, entry.key, "main.view." .. row_key .. "." .. entry.key, f)
-						else balance_card(entry.balance, entry.key, f)
-					table.insert(cells, with(card, { grow = 1, basis = 0, min = { w = CARD_MIN } }))
-				else
-					table.insert(cells, ui.node("col", { key = unique(used, "pad"), grow = 1, basis = 0 }))
-				end
-			end
-			table.insert(rows, ui.node("row", { key = row_key, gap = "md", align = "stretch", wrap = true }, cells))
-		end
-		return ui.node("col", { key = "view", gap = "md" }, rows)
+		local mark = if #cards <= 9 then tostring(#cards) else "many"
+		return ui.node("col", { key = "view", gap = "md", role = CARDS_ROLE, mark = mark }, cards)
 	end
 
-	local function overview(payload: Payload, balances: { any }, f: F, cols: number): Node
+	local function overview(payload: Payload, balances: { any }, f: F): Node
 		local accounts = list(payload.accounts)
 		if #accounts > 0 or #balances > 0 then
-			return grid(accounts, balances, f, cols)
+			return grid(accounts, balances, f)
 		end
 		local issues = list(payload.config_issues)
 		if #issues > 0 then
@@ -617,7 +593,7 @@ function M.new(ui: UI): View
 		elseif state.tab == "details" then
 			current = details(payload, balances, f)
 		else
-			current = overview(payload, balances, f, opts.cols or DEFAULT_COLS)
+			current = overview(payload, balances, f)
 		end
 		local page: { Node } = { head(payload, f, opts.refreshing) }
 		local strip = stats(payload, balances, f)
@@ -627,8 +603,8 @@ function M.new(ui: UI): View
 		table.insert(page, tabs(state, payload, balances))
 		table.insert(page, current)
 		return {
-			main = ui.node("col", { gap = "md" }, page),
-			dock = ui.col({ legend() }),
+			main = ui.col({ ui.node("col", { key = "page", gap = "lg", role = PAGE_ROLE }, page) }),
+			dock = ui.col({ ui.node("col", { key = "page", role = PAGE_ROLE }, { legend() }) }),
 		}
 	end
 

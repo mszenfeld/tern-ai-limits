@@ -154,8 +154,8 @@ local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
 
-local function render(payload: any, tab: string, refreshing: boolean?, cols: number?, openrouter: boolean?): any
-	return view.render(payload, { tab = tab }, fmt(payload), { refreshing = refreshing == true, cols = cols, openrouter = openrouter })
+local function render(payload: any, tab: string, refreshing: boolean?, openrouter: boolean?): any
+	return view.render(payload, { tab = tab }, fmt(payload), { refreshing = refreshing == true, openrouter = openrouter })
 end
 
 local function deep_copy(value: any): any
@@ -317,41 +317,49 @@ t.test("view: duplicate ids, a zero grant and odd values render", function()
 	render(payload, "details")
 end)
 
--- The card keys of each grid row, "·" for a padding column.
-local function grid_rows(out: any): { string }
-	local rows = {}
-	for _, row in find_key(out.main, "view").c do
-		local keys = {}
-		for _, cell in row.c do
-			t.eq(cell.p.grow, 1, "every cell grows")
-			t.eq(cell.p.basis, 0, "from zero, so cells share the row equally")
-			table.insert(keys, if cell.k == "card" then cell.p.key else "·")
+-- The node id Tern gives the node keyed `key`: its parents' keys joined by
+-- ".", under the region root `root`.
+local function id_of(tree: any, key: string, root: string?): string?
+	local here = root or "main"
+	for _, child in tree.c or {} do
+		local id = here .. "." .. tostring(child.p and child.p.key)
+		if child.p and child.p.key == key then
+			return id
 		end
-		table.insert(rows, table.concat(keys, " "))
+		local found = id_of(child, key, id)
+		if found then
+			return found
+		end
 	end
-	return rows
+	return nil
 end
 
-t.test("view: the card grid takes its columns from the pane's width", function()
+t.test("view: the cards form one grid inside the centered page", function()
 	local payload = golden()
-	t.eq(grid_rows(render(payload, "overview", false, 90)), {
-		"claude claude-work claude-ent",
-		"claude-alt codex broken",
-		"openrouter · ·",
-	}, "a 1440 px window: three columns; the balance after the accounts")
-	t.eq(grid_rows(render(payload, "overview", false, 151)), {
-		"claude claude-work claude-ent claude-alt",
-		"codex broken openrouter ·",
-	}, "at most four columns; the last row is padded")
-	t.eq(#grid_rows(render(payload, "overview", false, 30)), 7, "one column when narrow")
-	t.eq(view_module.columns(151, 2), 2, "no more columns than cards")
-	t.eq(view_module.columns(55, 3), 2, "a 900 px window: two columns")
-	local wide = render(payload, "overview", false, 151)
-	local work = find_key(wide.main, "claude-work")
-	t.eq(work.p["end"], "main.view.r1.claude-work.status", "the head's end names the badge by its full id")
+	local out = render(payload, "overview")
+	local page = find_key(out.main, "page")
+	t.eq(page.p.role, "ai-limits.page")
+	t.eq(find_key(out.dock, "page").p.role, "ai-limits.page", "the legend lines up with the page")
+	local cards = find_key(out.main, "view")
+	t.eq(cards.p.role, "ai-limits.cards")
+	t.eq(cards.p.mark, "7", "the card count picks the columns in panel.css")
+	local keys = {}
+	for _, card in cards.c do
+		t.eq(card.k, "card")
+		table.insert(keys, card.p.key)
+	end
+	t.eq(table.concat(keys, " "), "claude claude-work claude-ent claude-alt codex broken openrouter")
+	t.eq(id_of(out.main, "tabs"), view_module.TABS_ID, "the block's select handler matches the tab strip's id")
+	local work = find_key(out.main, "claude-work")
+	t.eq(work.p["end"], (id_of(out.main, "claude-work") :: string) .. ".status", "the head's end names the badge")
 	t.eq(find_key(work, "status").k, "badge")
 	t.eq(find_key(work, "status").p.text, "token expired")
-	t.eq(find_key(wide.main, "claude").p["end"], nil, "a working account has no badge")
+	t.eq(find_key(out.main, "claude").p["end"], nil, "a working account has no badge")
+
+	for i = 1, 4 do
+		table.insert(payload.accounts, deep_copy(payload.accounts[1]))
+	end
+	t.eq(find_key(render(payload, "overview").main, "view").p.mark, "many", "more than nine cards")
 end)
 
 t.test("view: the credits tile says why there is no estimate", function()
@@ -390,10 +398,10 @@ t.test("view: OpenRouter shows before its key is stored, unless turned off", fun
 	t.eq(rows[13].id, "openrouter")
 	t.eq(rows[13].cells[3].text, "not configured")
 
-	local off = render(payload, "overview", false, nil, false)
+	local off = render(payload, "overview", false, false)
 	t.eq(find_key(off.main, "openrouter"), nil, "openrouter = false hides the card")
 	t.eq(#find_key(off.main, "stats").p.items, 3, "and the tile")
-	t.eq(#find_key(render(payload, "details", false, nil, false).main, "sources").p.rows, 13, "and the Details row")
+	t.eq(#find_key(render(payload, "details", false, false).main, "sources").p.rows, 13, "and the Details row")
 end)
 
 t.test("widgets: ring view of each golden account", function()

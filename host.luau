@@ -8,7 +8,8 @@ local deps_module = require("./lib/deps")
 local engine_module = require("./lib/engine")
 local format = require("./lib/format")
 local types = require("./lib/types")
-local view = require("./lib/view").new(tern.ui)
+local view_module = require("./lib/view")
+local view = view_module.new(tern.ui)
 local widgets = require("./lib/widgets")
 
 local deps = deps_module.real()
@@ -126,8 +127,8 @@ local panel_block: BlockDef<Panel> = {
 	title = function(_panel)
 		return format.text.title
 	end,
-	view = function(panel, cx)
-		local opts = { refreshing = engine.refreshing, cols = cx.cols, openrouter = engine.settings.openrouter }
+	view = function(panel, _cx)
+		local opts = { refreshing = engine.refreshing, openrouter = engine.settings.openrouter }
 		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), opts)
 	end,
 	key = function(panel, key, cx)
@@ -150,7 +151,7 @@ local panel_block: BlockDef<Panel> = {
 		return false
 	end,
 	event = function(panel, ev, cx)
-		if ev.ev == "select" and ev.id == "main.tabs" then
+		if ev.ev == "select" and ev.id == view_module.TABS_ID then
 			if table.find(TABS, ev.item) then
 				panel.tab = ev.item
 			end

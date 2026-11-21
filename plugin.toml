@@ -6,6 +6,7 @@ description = "Claude Code and Codex usage limits, API credit estimates and the 
 icon = "gauge"
 host = "host.luau"
 window = "window.luau"
+styles = ["panel.css"]
 
 [[blocks]]
 id = "panel"
