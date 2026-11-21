@@ -154,8 +154,8 @@ local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
 
-local function render(payload: any, tab: string, refreshing: boolean?, cols: number?): any
-	return view.render(payload, { tab = tab }, fmt(payload), refreshing == true, cols)
+local function render(payload: any, tab: string, refreshing: boolean?, cols: number?, openrouter: boolean?): any
+	return view.render(payload, { tab = tab }, fmt(payload), { refreshing = refreshing == true, cols = cols, openrouter = openrouter })
 end
 
 local function deep_copy(value: any): any
@@ -217,7 +217,11 @@ t.test("view: overview of the golden payload", function()
 	t.eq(find_key(out.main, "claude").p.icon, "provider-anthropic")
 	t.eq(find_key(out.main, "claude").p.meta, "Max 20x")
 	t.eq(find_key(out.main, "codex").p.icon, "provider-openai")
-	t.eq(find_key(out.main, "openrouter"), nil, "the balance is a stats tile, not a card")
+	local balance = find_key(out.main, "openrouter")
+	t.eq(balance.k, "card", "the balance is a card among the accounts")
+	t.eq(balance.p.icon, "provider:openrouter")
+	t.eq(balance.p.meta, "pay-as-you-go")
+	t.truthy(contains(balance, "$9.60"), "the amount")
 	t.falsy(contains(find_key(out.main, "claude-ent"), "API credits"), "credits that are not configured stay off the card")
 	t.falsy(contains(out.main, "Response also had"), "response extras are a Details hint")
 	t.eq(tabs.p.items[2].label, { { t = "Details " }, { t = "5", s = "warning" } }, "attention count")
@@ -333,12 +337,13 @@ t.test("view: the card grid takes its columns from the pane's width", function()
 	t.eq(grid_rows(render(payload, "overview", false, 90)), {
 		"claude claude-work claude-ent",
 		"claude-alt codex broken",
-	}, "a 1440 px window: three columns")
+		"openrouter · ·",
+	}, "a 1440 px window: three columns; the balance after the accounts")
 	t.eq(grid_rows(render(payload, "overview", false, 151)), {
 		"claude claude-work claude-ent claude-alt",
-		"codex broken · ·",
+		"codex broken openrouter ·",
 	}, "at most four columns; the last row is padded")
-	t.eq(#grid_rows(render(payload, "overview", false, 30)), 6, "one column when narrow")
+	t.eq(#grid_rows(render(payload, "overview", false, 30)), 7, "one column when narrow")
 	t.eq(view_module.columns(151, 2), 2, "no more columns than cards")
 	t.eq(view_module.columns(55, 3), 2, "a 900 px window: two columns")
 	local wide = render(payload, "overview", false, 151)
@@ -364,6 +369,31 @@ t.test("view: the credits tile says why there is no estimate", function()
 	local items = find_key(render(payload, "overview").main, "stats").p.items
 	t.eq(#items, 3, "no credits configured: no credits tile")
 	t.eq(items[3].label, "OpenRouter")
+end)
+
+t.test("view: OpenRouter shows before its key is stored, unless turned off", function()
+	local payload = golden()
+	payload.balances = {}
+	local out = render(payload, "overview")
+	local tile = find_key(out.main, "stats").p.items[4]
+	t.eq(tile.label, "OpenRouter")
+	t.eq(tile.value, "—")
+	t.eq(tile.sub, { { t = "not configured", s = "muted" } })
+	t.eq(tile.title, format.text.hint.openrouter_key_missing)
+	local card = find_key(out.main, "openrouter")
+	t.eq(card.k, "card")
+	t.truthy(contains(card, format.text.hint.openrouter_key_missing), "the card says how to store the key")
+	local tabs = find_key(out.main, "tabs")
+	t.eq(tabs.p.items[2].label[2].t, "5", "a key not stored yet needs no attention")
+	local details = render(payload, "details")
+	local rows = find_key(details.main, "sources").p.rows
+	t.eq(rows[13].id, "openrouter")
+	t.eq(rows[13].cells[3].text, "not configured")
+
+	local off = render(payload, "overview", false, nil, false)
+	t.eq(find_key(off.main, "openrouter"), nil, "openrouter = false hides the card")
+	t.eq(#find_key(off.main, "stats").p.items, 3, "and the tile")
+	t.eq(#find_key(render(payload, "details", false, nil, false).main, "sources").p.rows, 13, "and the Details row")
 end)
 
 t.test("widgets: ring view of each golden account", function()

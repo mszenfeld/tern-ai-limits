@@ -127,7 +127,8 @@ local panel_block: BlockDef<Panel> = {
 		return format.text.title
 	end,
 	view = function(panel, cx)
-		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), engine.refreshing, cx.cols)
+		local opts = { refreshing = engine.refreshing, cols = cx.cols, openrouter = engine.settings.openrouter }
+		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), opts)
 	end,
 	key = function(panel, key, cx)
 		if key.ctrl or key.alt or key.meta then

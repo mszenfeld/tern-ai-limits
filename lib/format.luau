@@ -70,6 +70,7 @@ M.text = {
 	of = function(x: string): string
 		return "of " .. x
 	end,
+	payg = "pay-as-you-go",
 	counts = function(accounts: number, providers: number): string
 		return plural(accounts, "account", "accounts") .. " · " .. plural(providers, "provider", "providers")
 	end,
@@ -211,7 +212,7 @@ M.text = {
 		attention = "Settings need attention",
 		edit = "Edit settings",
 	},
-	balance = { account = "account balance" },
+	balance = { account = "account balance", row = "Balance" },
 	extra_usage = function(used: string, limit: string): string
 		return "Extra usage: " .. used .. " of " .. limit
 	end,

@@ -94,9 +94,10 @@ the default intervals. For example:
   itself. Defaults: `AI_LIMITS_ANTHROPIC_ADMIN_KEY` for Claude and
   `AI_LIMITS_OPENAI_ADMIN_KEY` for Codex. Other names are 2–64 characters of
   uppercase letters, digits and `_`, starting with a letter.
-- Omit `openrouter` to show the balance once `AI_LIMITS_OPENROUTER_KEY` is
-  stored. `true` shows it even without a key, with a setup hint; `false` hides
-  it.
+- Omit `openrouter` to read the balance once `AI_LIMITS_OPENROUTER_KEY` is
+  stored; until then the panel shows OpenRouter as not configured, with the
+  command that stores the key. `true` reports a missing key as missing
+  credentials, which counts as needing attention; `false` hides OpenRouter.
 - `intervals` sets the minimum seconds between automatic attempts: `windows`
   for subscription usage, `costs` for credit estimates and `balance` for
   OpenRouter. Each is an integer from 60 to 86400.
@@ -150,13 +151,13 @@ attempts stop for that source until you press Refresh.
   it closes it, and ⇧⌘U again does too.
 - The panel's head shows the account count and when it last updated. Under
   it, up to four tiles: Tightest limit and Next reset, then API credits when an
-  account has a credits block and the OpenRouter balance when there is one.
-  Then two tabs. **Overview** is a grid of account cards, as many columns as
-  the width holds when the panel opens: each usage window with its value and
-  a bar, then the API credits; a failed read shows its state in the card's
-  head. **Details** lists every source with what it reads, its state and when
-  it was read, and under the table a hint for anything that needs you; the
-  tab's count says how many do.
+  account has a credits block, and OpenRouter unless `openrouter` is `false`.
+  Then two tabs. **Overview** is a grid of cards, as many columns as the width
+  holds when the panel opens: one per account, with each usage window's value
+  and bar and then the API credits (a failed read shows its state in the
+  card's head), and one for the OpenRouter balance. **Details** lists every
+  source with what it reads, its state and when it was read, and under the
+  table a hint for anything that needs you; the tab's count says how many do.
 - Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, `r`
   refreshes, Esc or `q` closes.
 - **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a

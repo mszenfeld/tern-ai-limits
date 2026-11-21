@@ -2,8 +2,9 @@
 -- The AI Limits panel (block `ai-limits.panel`): the K4 payload as a page of
 -- Tern nodes. A head row, a stats strip of what is known, Overview/Details
 -- tabs, the active view, and the key legend in the dock. Overview lays the
--- accounts out as a grid of cards with as many columns as the pane's width
--- holds. `new(ui)` takes `tern.ui`, so tests can render the view with a stub.
+-- accounts and the OpenRouter balance out as a grid of cards with as many
+-- columns as the pane's width holds. `new(ui)` takes `tern.ui`, so tests can
+-- render the view with a stub.
 
 local format = require("./format")
 local util = require("./util")
@@ -16,8 +17,13 @@ type Payload = { [string]: any }
 -- The panel's own state: which tab shows.
 export type PanelState = { tab: string }
 
+-- What a render needs besides the payload: whether a refresh runs, the
+-- block's width in cells, and the `openrouter` setting (nil: read the balance
+-- once a key is stored).
+export type RenderOpts = { refreshing: boolean, cols: number?, openrouter: boolean? }
+
 export type View = {
-	render: (payload: Payload, state: PanelState, f: F, refreshing: boolean, cols: number?) -> BlockView,
+	render: (payload: Payload, state: PanelState, f: F, opts: RenderOpts) -> BlockView,
 }
 
 local T = format.text
@@ -83,7 +89,7 @@ local function needs_attention(state: format.StateText): boolean
 end
 
 -- How many sources and settings need attention: the Details tab's count.
-local function attention(payload: Payload): number
+local function attention(payload: Payload, balances: { any }): number
 	local n = #list(payload.config_issues)
 	for _, account in list(payload.accounts) do
 		if needs_attention(format.state_text(account.limits, "limits", account.vendor)) then
@@ -93,12 +99,31 @@ local function attention(payload: Payload): number
 			n += 1
 		end
 	end
-	for _, balance in list(payload.balances) do
+	for _, balance in balances do
 		if needs_attention(format.state_text(balance, "balance", balance.vendor)) then
 			n += 1
 		end
 	end
 	return n
+end
+
+-- The balances to draw. With `openrouter` unset and no key stored the
+-- payload has none; next to the accounts the panel still shows OpenRouter,
+-- not configured, with the hint that says how to store the key.
+local function balances_of(payload: Payload, openrouter: boolean?): { any }
+	local balances = list(payload.balances)
+	if #balances == 0 and openrouter == nil and #list(payload.accounts) > 0 then
+		return {
+			{
+				id = "openrouter",
+				vendor = "openrouter",
+				key_name = "AI_LIMITS_OPENROUTER_KEY",
+				state = "not-configured",
+				reason = "openrouter-key-missing",
+			},
+		}
+	end
+	return balances
 end
 
 -- Columns of the card grid for `count` cards in a pane `cols` cells wide.
@@ -221,7 +246,7 @@ function M.new(ui: UI): View
 	end
 
 	-- At most four tiles, each only when the payload has something for it.
-	local function stats(payload: Payload, f: F): Node?
+	local function stats(payload: Payload, balances: { any }, f: F): Node?
 		local summary = if type(payload.summary) == "table" then payload.summary else {}
 		local items: { { [string]: any } } = {}
 
@@ -260,7 +285,7 @@ function M.new(ui: UI): View
 			end
 		end
 
-		local balance = list(payload.balances)[1]
+		local balance = balances[1]
 		if balance ~= nil then
 			local amount = util.finite(balance.balance_usd)
 			if balance.state == "ok" and amount ~= nil then
@@ -283,8 +308,8 @@ function M.new(ui: UI): View
 		return ui.node("stats", { key = "stats", items = items })
 	end
 
-	local function tabs(state: PanelState, payload: Payload): Node
-		local count = attention(payload)
+	local function tabs(state: PanelState, payload: Payload, balances: { any }): Node
+		local count = attention(payload, balances)
 		local details: { Span } = if count > 0
 			then { ui.span(T.tabs.details .. " "), ui.span(tostring(count), "warning") }
 			else { ui.span(T.tabs.details) }
@@ -401,28 +426,54 @@ function M.new(ui: UI): View
 		return ui.card(format.account_name(account), body, props)
 	end
 
+	-- The OpenRouter balance as a card among the accounts: the amount or the
+	-- state, then the hint that goes with it.
+	local function balance_card(balance: any, key: string, f: F): Node
+		local state = format.state_text(balance, "balance", balance.vendor)
+		local amount = util.finite(balance.balance_usd)
+		local spans = if amount ~= nil
+			then value_spans(f.money(amount), "good")
+			else { ui.span(state.label, VALUE_TOKEN[state.level]) }
+		local body: { Node } = { gauge("balance", label(T.balance.row), nil, spans, "muted") }
+		if state.hint ~= nil then
+			table.insert(body, note("hint", state.hint))
+		end
+		return ui.card(format.vendor_name(balance.vendor), body, {
+			key = key,
+			icon = provider_icon(balance.vendor),
+			meta = T.payg,
+		})
+	end
+
 	local function edit_settings(): Node
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	-- The account cards in rows of `columns` equal cells; empty growing
-	-- columns fill the last row so every card keeps the same width.
-	local function grid(accounts: { any }, f: F, cols: number): Node
-		local n = columns(cols, #accounts)
-		local keys: { string } = {}
+	-- The cards in rows of `columns` equal cells: the accounts, then the
+	-- balances. Empty growing columns fill the last row so every card keeps
+	-- the same width.
+	local function grid(accounts: { any }, balances: { any }, f: F, cols: number): Node
+		local entries: { { account: any, balance: any, key: string } } = {}
 		local used: { [string]: boolean } = {}
 		for i, account in accounts do
-			keys[i] = node_key(used, if type(account.id) == "string" then account.id else "account-" .. tostring(i))
+			local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
+			table.insert(entries, { account = account, key = node_key(used, id) })
 		end
+		for i, balance in balances do
+			local id = if type(balance.id) == "string" then balance.id else "balance-" .. tostring(i)
+			table.insert(entries, { balance = balance, key = node_key(used, id) })
+		end
+		local n = columns(cols, #entries)
 		local rows: { Node } = {}
-		for first = 1, #accounts, n do
+		for first = 1, #entries, n do
 			local row_key = "r" .. tostring(#rows + 1)
 			local cells: { Node } = {}
 			for i = first, first + n - 1 do
-				local account = accounts[i]
-				if account ~= nil then
-					local id = "main.view." .. row_key .. "." .. keys[i]
-					local card = account_card(account, keys[i], id, f)
+				local entry = entries[i]
+				if entry ~= nil then
+					local card = if entry.account ~= nil
+						then account_card(entry.account, entry.key, "main.view." .. row_key .. "." .. entry.key, f)
+						else balance_card(entry.balance, entry.key, f)
 					table.insert(cells, with(card, { grow = 1, basis = 0, min = { w = CARD_MIN } }))
 				else
 					table.insert(cells, ui.node("col", { key = unique(used, "pad"), grow = 1, basis = 0 }))
@@ -433,10 +484,10 @@ function M.new(ui: UI): View
 		return ui.node("col", { key = "view", gap = "md" }, rows)
 	end
 
-	local function overview(payload: Payload, f: F, cols: number): Node
+	local function overview(payload: Payload, balances: { any }, f: F, cols: number): Node
 		local accounts = list(payload.accounts)
-		if #accounts > 0 then
-			return grid(accounts, f, cols)
+		if #accounts > 0 or #balances > 0 then
+			return grid(accounts, balances, f, cols)
 		end
 		local issues = list(payload.config_issues)
 		if #issues > 0 then
@@ -455,7 +506,7 @@ function M.new(ui: UI): View
 
 	-- Every source with its state, one table row each (Hermes DetailsPanel),
 	-- then the hints of the rows that have one, keyed by their item.
-	local function details(payload: Payload, f: F): Node
+	local function details(payload: Payload, balances: { any }, f: F): Node
 		local rows: { TableRow } = {}
 		local hints: { { Spans } } = {}
 		local used: { [string]: boolean } = {}
@@ -510,7 +561,7 @@ function M.new(ui: UI): View
 				credits.fetched_at
 			)
 		end
-		for _, balance in list(payload.balances) do
+		for _, balance in balances do
 			add(
 				if type(balance.id) == "string" then balance.id else "openrouter",
 				format.vendor_name("openrouter"),
@@ -558,21 +609,22 @@ function M.new(ui: UI): View
 		return ui.node("text", { key = "keys", spans = spans })
 	end
 
-	local function render(payload: Payload, state: PanelState, f: F, refreshing: boolean, cols: number?): BlockView
+	local function render(payload: Payload, state: PanelState, f: F, opts: RenderOpts): BlockView
+		local balances = balances_of(payload, opts.openrouter)
 		local current: Node
-		if payload.updated_at == nil and refreshing then
+		if payload.updated_at == nil and opts.refreshing then
 			current = ui.node("shimmer", { key = "view", text = T.loading })
 		elseif state.tab == "details" then
-			current = details(payload, f)
+			current = details(payload, balances, f)
 		else
-			current = overview(payload, f, cols or DEFAULT_COLS)
+			current = overview(payload, balances, f, opts.cols or DEFAULT_COLS)
 		end
-		local page: { Node } = { head(payload, f, refreshing) }
-		local strip = stats(payload, f)
+		local page: { Node } = { head(payload, f, opts.refreshing) }
+		local strip = stats(payload, balances, f)
 		if strip ~= nil then
 			table.insert(page, strip)
 		end
-		table.insert(page, tabs(state, payload))
+		table.insert(page, tabs(state, payload, balances))
 		table.insert(page, current)
 		return {
 			main = ui.node("col", { gap = "md" }, page),
