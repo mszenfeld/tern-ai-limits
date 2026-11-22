@@ -10,6 +10,7 @@ type Entry = types.Entry
 type Credits = types.Credits
 type Intervals = types.Intervals
 type Issue = types.Issue
+type KeyRef = types.KeyRef
 type Settings = types.Settings
 
 local settings = {}
@@ -29,7 +30,8 @@ local ACCOUNT_FIELDS = {
 	credits = true,
 }
 local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
-local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true }
+local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true, keys = true }
+local KEY_FIELDS = { service = true, account = true }
 local INTERVAL_NAMES = { "windows", "costs", "balance" }
 
 function settings.default_intervals(): Intervals
@@ -54,6 +56,11 @@ local function valid_label(value: any): boolean
 	end
 	local length = utf8.len(util.trim(value))
 	return length ~= nil and length >= 1 and length <= 40
+end
+
+-- A Keychain service or account name: 1–255 bytes, no control characters.
+local function valid_keychain_name(value: any): boolean
+	return type(value) == "string" and #value >= 1 and #value <= 255 and string.find(value, "%c") == nil
 end
 
 local function is_integer(value: number): boolean
@@ -109,8 +116,9 @@ local function default_accounts(
 	return entries
 end
 
--- Credits, an invalid field path, or nil for unconfigured credits.
-local function parse_credits(raw: any, vendor: string): (Credits?, string?)
+-- Credits, an invalid field path, or nil for unconfigured credits. `keys`
+-- maps key names to the Keychain items that hold them.
+local function parse_credits(raw: any, vendor: string, keys: { [string]: KeyRef }): (Credits?, string?)
 	if raw == nil then
 		return nil, nil
 	end
@@ -136,7 +144,7 @@ local function parse_credits(raw: any, vendor: string): (Credits?, string?)
 	if not valid_key_name(key_name) then
 		return nil, "credits.admin_key"
 	end
-	return { grant_usd = grant, cycle_day = day, key_name = key_name }, nil
+	return { grant_usd = grant, cycle_day = day, key_name = key_name, keychain = keys[key_name] }, nil
 end
 
 -- A validated account or the first invalid field path.
@@ -145,7 +153,8 @@ local function configured_account(
 	identifier: string,
 	vendor: string?,
 	label: string,
-	home: string
+	home: string,
+	keys: { [string]: KeyRef }
 ): (AccountSpec?, string?)
 	if vendor == nil then
 		return nil, "vendor"
@@ -171,7 +180,7 @@ local function configured_account(
 	if raw_path ~= nil and path == nil then
 		return nil, path_field
 	end
-	local credits, credits_error = parse_credits(raw.credits, vendor)
+	local credits, credits_error = parse_credits(raw.credits, vendor, keys)
 	if credits_error ~= nil then
 		return nil, credits_error
 	end
@@ -191,7 +200,7 @@ local function invalid(identifier: string, vendor: string?, label: string, field
 	return { kind = "invalid", id = identifier, vendor = vendor, label = label, field = field, reason = reason }
 end
 
-local function parse_account(raw: any, index: number, seen: { [string]: boolean }, home: string): Entry
+local function parse_account(raw: any, index: number, seen: { [string]: boolean }, home: string, keys: { [string]: KeyRef }): Entry
 	local identifier = "#" .. index
 	local reason = if index > settings.MAX_ACCOUNTS then "too-many-accounts" else "invalid-config"
 	if not util.is_object(raw) then
@@ -216,7 +225,7 @@ local function parse_account(raw: any, index: number, seen: { [string]: boolean 
 	if not valid_id then
 		return invalid(identifier, vendor, label, "id", reason)
 	end
-	local spec, field = configured_account(raw, identifier, vendor, label, home)
+	local spec, field = configured_account(raw, identifier, vendor, label, home, keys)
 	if spec ~= nil then
 		return spec
 	end
@@ -249,6 +258,39 @@ local function parse_intervals(raw: any): (Intervals, { Issue })
 	return values, issues
 end
 
+-- `keys`: key name → { service, account? } of the Keychain item that holds
+-- the key. An invalid entry is reported and left out, so that key falls back
+-- to service "tern-ai-limits".
+local function parse_keys(raw: any): ({ [string]: KeyRef }, { Issue })
+	local keys: { [string]: KeyRef } = {}
+	if raw == nil then
+		return keys, {}
+	end
+	if not util.is_object(raw) then
+		return keys, { { field = "keys", reason = "invalid-value" } }
+	end
+	local issues: { Issue } = {}
+	for _, name in sorted_keys(raw) do
+		local entry = raw[name]
+		local field = "keys." .. name
+		if not valid_key_name(name) or not util.is_object(entry) then
+			table.insert(issues, { field = field, reason = "invalid-value" })
+			continue
+		end
+		local unknown = first_unknown_key(entry, KEY_FIELDS)
+		if unknown ~= nil then
+			table.insert(issues, { field = field .. "." .. unknown, reason = "unknown-key" })
+		elseif not valid_keychain_name(entry.service) then
+			table.insert(issues, { field = field .. ".service", reason = "invalid-value" })
+		elseif entry.account ~= nil and not valid_keychain_name(entry.account) then
+			table.insert(issues, { field = field .. ".account", reason = "invalid-value" })
+		else
+			keys[name] = { service = entry.service, account = entry.account }
+		end
+	end
+	return keys, issues
+end
+
 -- Parses K1 settings without raising for invalid configuration.
 -- `raw` is the decoded config object.
 function settings.parse(
@@ -258,6 +300,7 @@ function settings.parse(
 	is_dir: (string) -> boolean
 ): Settings
 	local issues: { Issue } = {}
+	local keys, key_issues = parse_keys(raw.keys)
 	local entries: { Entry }
 	local raw_accounts = raw.accounts
 	if raw_accounts == nil then
@@ -269,7 +312,7 @@ function settings.parse(
 		entries = {}
 		local seen: { [string]: boolean } = {}
 		for index = 1, #raw_accounts do
-			table.insert(entries, parse_account(raw_accounts[index], index, seen, home))
+			table.insert(entries, parse_account(raw_accounts[index], index, seen, home, keys))
 		end
 	end
 
@@ -283,6 +326,9 @@ function settings.parse(
 	for _, issue in interval_issues do
 		table.insert(issues, issue)
 	end
+	for _, issue in key_issues do
+		table.insert(issues, issue)
+	end
 
 	for _, key in sorted_keys(raw) do
 		if not TOP_LEVEL_FIELDS[key] then
@@ -290,7 +336,7 @@ function settings.parse(
 		end
 	end
 
-	return { entries = entries, openrouter = openrouter, intervals = intervals, issues = issues }
+	return { entries = entries, openrouter = openrouter, intervals = intervals, issues = issues, keys = keys }
 end
 
 return settings

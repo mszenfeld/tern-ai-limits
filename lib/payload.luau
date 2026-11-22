@@ -24,6 +24,7 @@ payload.VERSION = "0.1.0"
 local CREDIT_DATA_FIELDS = {
 	"provider",
 	"key_name",
+	"key_service",
 	"grant_usd",
 	"spent_usd",
 	"remaining_usd",
@@ -309,6 +310,7 @@ function payload.build(
 		row.vendor = "openrouter"
 		row.label = "OpenRouter"
 		row.key_name = values.key_name
+		row.key_service = values.key_service
 		row.balance_usd = money(values.balance_usd)
 		table.insert(balances, row)
 		is_due = is_due or due.record_is_due("balance", "openrouter", balance, intervals, now, "due")

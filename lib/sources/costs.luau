@@ -124,12 +124,13 @@ function costs.fetch(
 	local metadata = {
 		provider = provider,
 		key_name = credits.key_name,
+		key_service = if credits.keychain ~= nil then credits.keychain.service else nil,
 		grant_usd = util.round(credits.grant_usd, 2),
 		cycle_start = util.iso_utc(start),
 		cycle_end = util.iso_utc(finish),
 	}
 
-	secrets.read(deps, credits.key_name, function(key, state, reason)
+	secrets.read(deps, credits.key_name, credits.keychain, function(key, state, reason)
 		if state ~= nil then
 			done(result.make(state, reason, nil, table.clone(metadata)))
 			return

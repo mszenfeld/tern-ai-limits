@@ -69,6 +69,9 @@ the default intervals. For example:
     }
   ],
   "openrouter": true,
+  "keys": {
+    "AI_LIMITS_OPENAI_ADMIN_KEY": { "service": "api/openai-admin", "account": "me" }
+  },
   "intervals": { "windows": 300, "costs": 1800, "balance": 300 }
 }
 ```
@@ -94,6 +97,11 @@ the default intervals. For example:
   itself. Defaults: `AI_LIMITS_ANTHROPIC_ADMIN_KEY` for Claude and
   `AI_LIMITS_OPENAI_ADMIN_KEY` for Codex. Other names are 2–64 characters of
   uppercase letters, digits and `_`, starting with a letter.
+- `keys` points key names at Keychain items you already keep, so the plugin
+  reads them there instead of under service `tern-ai-limits` (see
+  [API keys](#api-keys)). Each entry is `{ "service": …, "account": … }`;
+  `account` is optional and picks one item when the service has several. An
+  invalid entry is reported and that key falls back to `tern-ai-limits`.
 - Omit `openrouter` to read the balance once `AI_LIMITS_OPENROUTER_KEY` is
   stored; until then the panel shows OpenRouter as not configured, with the
   command that stores the key. `true` reports a missing key as missing
@@ -110,8 +118,8 @@ are kept meanwhile and come back with the fixed file.
 
 ## API keys
 
-API keys are generic passwords in the login Keychain, service
-`tern-ai-limits`, account the key name:
+API keys are generic passwords in the login Keychain. By default the service
+is `tern-ai-limits` and the account is the key name:
 
 | Key | Name |
 |-----|------|
@@ -126,6 +134,15 @@ this Mac running `security`, which asks for the key twice. Or run it yourself:
 security add-generic-password -U -s tern-ai-limits -a AI_LIMITS_ANTHROPIC_ADMIN_KEY -w
 ```
 
+**Keys you already keep in the Keychain** need no copy: name their items in
+`config.json`'s `keys` (**AI Limits: Edit settings**), for example
+`"AI_LIMITS_ANTHROPIC_ADMIN_KEY": { "service": "api/anthropic-admin" }`. The
+plugin then reads that item with `/usr/bin/security find-generic-password -s
+<service> [-a <account>] -w`, the Details tab names it as the key's source, a
+missing item says so in its hint, and **Store API key…** no longer offers that
+key. With `openrouter` left out, a named OpenRouter item that is missing shows
+as missing credentials rather than hiding OpenRouter.
+
 AI Limits reads keys at the next refresh (press `r` in the panel). There is
 no `OPENROUTER_API_KEY` fallback; OpenRouter's `/credits` endpoint wants a
 Management key.
@@ -137,6 +154,9 @@ program running as your user that invokes `/usr/bin/security` can read these
 keys without a prompt too. That is the same exposure as the `.env` file Hermes
 keeps keys in. Creating the items with `-T ""` would close it, but then every
 background poll would raise a Keychain dialog, so the plugin does not do that.
+An item you created with another tool may not trust `/usr/bin/security`: the
+first read then shows a macOS dialog (choose **Always Allow** for unattended
+polling, with the same trade-off).
 
 Reading a Claude Code or Codex login from the Keychain may show a macOS dialog.
 Choose **Allow** for one read. **Always Allow** authorizes the general-purpose
@@ -215,8 +235,9 @@ Credential sources are limited to:
   `~/.codex`. If it is absent on macOS, Keychain service `Codex Auth` with
   account `cli|<16 hex>`.
 - Keychain service `tern-ai-limits`, accounts `AI_LIMITS_*` and any
-  configured `credits.admin_key` name, for API keys. Keys are never read from
-  `config.json`.
+  configured `credits.admin_key` name, for API keys; or, for a key that
+  `config.json`'s `keys` maps, the generic password it names (service and
+  optional account). Key values are never read from `config.json`.
 
 Keychain items are read with `/usr/bin/security find-generic-password … -w`.
 Login files are read with a 64 KiB bound and must be regular files. Store API

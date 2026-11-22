@@ -23,6 +23,7 @@ cache.LIMIT_FIELDS =
 cache.CREDIT_FIELDS = set({
 	"provider",
 	"key_name",
+	"key_service",
 	"grant_usd",
 	"spent_usd",
 	"remaining_usd",
@@ -31,7 +32,7 @@ cache.CREDIT_FIELDS = set({
 	"cycle_end",
 	"data_as_of",
 })
-cache.BALANCE_FIELDS = set({ "key_name", "balance_usd" })
+cache.BALANCE_FIELDS = set({ "key_name", "key_service", "balance_usd" })
 cache.WINDOW_FIELDS = set({ "kind", "model", "seconds", "used_pct", "reset_at" })
 cache.EXTRA_FIELDS = set({ "used", "limit", "currency" })
 cache.CODEX_CREDIT_FIELDS = set({ "balance", "unlimited" })

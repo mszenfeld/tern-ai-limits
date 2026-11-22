@@ -102,21 +102,26 @@ local function usable_settings(cx: WindowCx): types.Settings?
 	return settings
 end
 
--- The key names the current settings use, each with what it is for.
+-- The key names the current settings use, each with what it is for. Keys
+-- that config.json's `keys` maps to another Keychain item are left out: they
+-- are stored there.
 local function key_items(settings: types.Settings): { PickItem }
 	local items: { PickItem } = {}
 	local seen: { [string]: boolean } = {}
+	local mapped: { [string]: types.KeyRef } = settings.keys or {}
 	for _, entry in settings.entries do
 		if entry.kind == "account" then
 			local credits = entry.credits
 			if credits ~= nil and not seen[credits.key_name] then
 				seen[credits.key_name] = true
-				local detail = if entry.vendor == "claude" then "Anthropic Admin key" else "OpenAI Admin key"
-				table.insert(items, { label = credits.key_name, detail = detail })
+				if mapped[credits.key_name] == nil then
+					local detail = if entry.vendor == "claude" then "Anthropic Admin key" else "OpenAI Admin key"
+					table.insert(items, { label = credits.key_name, detail = detail })
+				end
 			end
 		end
 	end
-	if settings.openrouter ~= false and not seen.AI_LIMITS_OPENROUTER_KEY then
+	if settings.openrouter ~= false and not seen.AI_LIMITS_OPENROUTER_KEY and mapped.AI_LIMITS_OPENROUTER_KEY == nil then
 		table.insert(items, { label = "AI_LIMITS_OPENROUTER_KEY", detail = "OpenRouter Management key" })
 	end
 	return items
@@ -136,7 +141,7 @@ tern.command({
 		end
 		local items = key_items(settings)
 		if #items == 0 then
-			cx:toast("info", "No API keys are needed by the current settings")
+			cx:toast("info", "No API keys to store", "The settings need none, or read them from Keychain items named in keys.")
 			return
 		end
 		local local_host: ManagedHost? = nil

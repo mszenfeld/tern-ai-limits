@@ -55,6 +55,17 @@ local function resets(x: string): string
 	return "resets " .. x
 end
 
+-- " (Admin key NAME)", or " (Admin key from Keychain item SERVICE)" when
+-- config.json's `keys` names the item; "" without either.
+function M.key_source(kind: string, name: any, service: any): string
+	if type(service) == "string" then
+		return " (" .. kind .. " from Keychain item " .. service .. ")"
+	elseif type(name) == "string" then
+		return " (" .. kind .. " " .. name .. ")"
+	end
+	return ""
+end
+
 M.text = {
 	title = "AI Limits",
 	loading = "Reading AI limits…",
@@ -169,6 +180,9 @@ M.text = {
 		openrouter_key_missing = "Store AI_LIMITS_OPENROUTER_KEY: run "
 			.. STORE_KEY
 			.. " in the palette. Use an OpenRouter Management key.",
+		keychain_item_missing = function(service: string): string
+			return 'Keychain item "' .. service .. '" was not found. Check keys in config.json with "AI Limits: Edit settings".'
+		end,
 		not_configured = "Add a credits block to this account to estimate its API credits.",
 		timeout = "The source did not answer in time.",
 		rate_limited = "The vendor is rate limiting (HTTP 429). Try later.",
@@ -238,17 +252,14 @@ M.text = {
 				else ""
 			return "ChatGPT backend wham/usage" .. from
 		end,
-		anthropic_credits = function(name: any): string
-			local key = if type(name) == "string" then " (Admin key " .. name .. ")" else ""
-			return "Anthropic Usage and Cost Analytics API" .. key .. " · grant − spend since cycle start"
+		anthropic_credits = function(name: any, service: any): string
+			return "Anthropic Usage and Cost Analytics API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
 		end,
-		openai_credits = function(name: any): string
-			local key = if type(name) == "string" then " (Admin key " .. name .. ")" else ""
-			return "OpenAI Costs API" .. key .. " · grant − spend since cycle start"
+		openai_credits = function(name: any, service: any): string
+			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
 		end,
-		openrouter = function(name: any): string
-			local key = if type(name) == "string" then " (key " .. name .. ")" else ""
-			return "OpenRouter /api/v1/credits" .. key
+		openrouter = function(name: any, service: any): string
+			return "OpenRouter /api/v1/credits" .. M.key_source("key", name, service)
 		end,
 		config = "Plugin settings (config.json)",
 		storage = "Plugin storage (kv.json)",
@@ -404,8 +415,11 @@ function M.state_text(source: any, kind: string, vendor: any): StateText
 	end
 	local reason = if type(source) == "table" then source.reason else nil
 	if type(reason) == "string" then
+		local service = if type(source.key_service) == "string" then source.key_service else nil
 		local simple = SIMPLE_HINTS[reason]
-		if simple ~= nil then
+		if service ~= nil and (reason == "admin-key-missing" or reason == "openrouter-key-missing") then
+			hint = T.hint.keychain_item_missing(service)
+		elseif simple ~= nil then
 			hint = simple
 		elseif reason == "admin-key-missing" then
 			hint = T.hint.admin_key_missing(if type(source.key_name) == "string" then source.key_name else "the Admin key")
@@ -455,8 +469,8 @@ function M.source_description(account: any, kind: string): string
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	return if credits.provider == "anthropic"
-		then T.source.anthropic_credits(credits.key_name)
-		else T.source.openai_credits(credits.key_name)
+		then T.source.anthropic_credits(credits.key_name, credits.key_service)
+		else T.source.openai_credits(credits.key_name, credits.key_service)
 end
 
 -- The hint of a payload config issue `{field, reason}`.

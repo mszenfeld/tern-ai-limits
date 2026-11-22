@@ -105,9 +105,9 @@ local function fetch_credits(deps: any, spec: any, now: number?): any
 	end)
 end
 
-local function fetch_openrouter(deps: any, auto: boolean?): any
+local function fetch_openrouter(deps: any, auto: boolean?, keychain: any?): any
 	return capture(function(done)
-		openrouter.fetch(deps, 2000, auto == true, done)
+		openrouter.fetch(deps, 2000, auto == true, keychain, done)
 	end)
 end
 

@@ -115,12 +115,13 @@ local function start_job(
 	timeout_ms: number,
 	now: number,
 	auto_openrouter: boolean,
+	openrouter_key: types.KeyRef?,
 	done: (SourceResult) -> (),
 	alive: () -> boolean
 )
 	local spec = job.spec
 	if job.kind == "balance" then
-		openrouter.fetch(deps, timeout_ms, auto_openrouter, done, alive)
+		openrouter.fetch(deps, timeout_ms, auto_openrouter, openrouter_key, done, alive)
 	elseif spec == nil then
 		done(result.make("error", "bad-response"))
 	elseif job.kind == "costs" then
@@ -282,6 +283,7 @@ local function refresh(self: Engine, mode: RefreshMode)
 	local results: { [string]: SourceResult } = {}
 	local finished = false
 	local auto_openrouter = self.settings.openrouter == nil
+	local openrouter_key = (self.settings.keys or {})[openrouter.KEY_NAME]
 	local previous_updated_at = self.cache.updated_at
 	local timer: types.TimerHandle? = nil
 
@@ -360,7 +362,7 @@ local function refresh(self: Engine, mode: RefreshMode)
 		local timeout_ms = math.floor(math.min(HTTP_TIMEOUT_MS, deadline - deps.monotonic_ms()))
 		if timeout_ms <= 0 then
 			done(result.make("timeout"))
-		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, done, alive) then
+		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive) then
 			done(result.make("error", "bad-response"))
 		end
 	end

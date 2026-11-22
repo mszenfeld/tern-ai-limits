@@ -36,7 +36,13 @@ export type Deps = {
 	warn: (message: string) -> (),
 }
 
-export type Credits = { grant_usd: number, cycle_day: number, key_name: string }
+-- Where an API key lives in the macOS Keychain: a generic password by
+-- service, and by account when the service holds several.
+export type KeyRef = { service: string, account: string? }
+
+-- `keychain` is the item named for `key_name` in config.json's `keys`; nil
+-- means service "tern-ai-limits", account `key_name`.
+export type Credits = { grant_usd: number, cycle_day: number, key_name: string, keychain: KeyRef? }
 
 export type AccountSpec = {
 	kind: "account",
@@ -68,6 +74,8 @@ export type Settings = {
 	openrouter: boolean?,
 	intervals: Intervals,
 	issues: { Issue },
+	-- Key name → Keychain item, from config.json's `keys`.
+	keys: { [string]: KeyRef }?,
 	-- true when config.json exists but could not be used (see config.load)
 	failed: boolean?,
 }

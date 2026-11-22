@@ -591,7 +591,7 @@ function M.new(ui: UI): View
 				if type(balance.id) == "string" then balance.id else "openrouter",
 				format.vendor_name("openrouter"),
 				provider_icon("openrouter"),
-				T.source.openrouter(balance.key_name),
+				T.source.openrouter(balance.key_name, balance.key_service),
 				format.state_text(balance, "balance", balance.vendor),
 				balance.fetched_at
 			)

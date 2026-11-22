@@ -52,7 +52,7 @@ end
 
 local function secret(deps: any, name: string): any
 	local out = nil
-	secrets.read(deps, name, function(value, state, reason)
+	secrets.read(deps, name, nil, function(value, state, reason)
 		out = { value = value, state = state, reason = reason }
 	end)
 	return out
