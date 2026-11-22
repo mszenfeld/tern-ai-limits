@@ -33,3 +33,22 @@
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.row'][data-mark='3'] > .sf-card:last-child {
 	max-width: max(calc(50% - 5px), calc((690px - 100%) * 10000));
 }
+
+/* A gauge's reset or expiry time, under its bar: a step below the label and
+   the value, with figures that keep their width. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.due'] {
+	font-size: 12px;
+	line-height: 16px;
+	font-variant-numeric: tabular-nums;
+}
+
+/* The OpenRouter balance is its card's one figure: drawn as a stat tile's
+   value is, so it reads at a glance beside the account cards. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.figure'] {
+	font-size: 22px;
+	line-height: 30px;
+	font-weight: 550;
+	letter-spacing: -0.02em;
+	font-variant-numeric: tabular-nums;
+	color: var(--t1);
+}

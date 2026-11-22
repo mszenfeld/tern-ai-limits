@@ -36,11 +36,14 @@ local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
 
 -- Roles panel.css styles: the centered column and the card rows. A row of
 -- four holds two pairs, so it breaks into 2 × 2 before one column; a row's
--- `mark` is its card count.
+-- `mark` is its card count. A gauge's reset or expiry time is a caption
+-- under its bar, and the OpenRouter balance is its card's large figure.
 local PAGE_ROLE = "ai-limits.page"
 local CARDS_ROLE = "ai-limits.cards"
 local ROW_ROLE = "ai-limits.row"
 local PAIR_ROLE = "ai-limits.pair"
+local DUE_ROLE = "ai-limits.due"
+local FIGURE_ROLE = "ai-limits.figure"
 local VIEW_ID = "main.page.view"
 local ROW_MAX = 4
 
@@ -148,28 +151,28 @@ function M.new(ui: UI): View
 		return ui.node("text", { key = key, spans = { ui.span(text, token or "muted") } })
 	end
 
-	-- A value in mono, colored by its level, with a muted suffix
-	-- ("12% left  resets Wed 18:59").
-	local function value_spans(text: string, level: Level, suffix: string?): { Span }
+	-- A value in mono, colored by its level ("12% left").
+	local function value_spans(text: string, level: Level): { Span }
 		local token = VALUE_TOKEN[level]
-		local spans = { ui.span(text, if token ~= nil then "mono " .. token else "mono") }
-		if suffix ~= nil then
-			table.insert(spans, ui.span("  " .. suffix, "mono muted"))
-		end
-		return spans
+		return { ui.span(text, if token ~= nil then "mono " .. token else "mono") }
 	end
 
 	-- One level: the label and its value on a line, the bar under them when
-	-- there is a value to draw.
-	local function gauge(key: string, label: Node, value: number?, spans: { Span }, level: Level): Node
+	-- there is a value to draw, then when it resets or expires. The value
+	-- keeps its width and the label gives way, so every value ends at the
+	-- card's edge and every time starts under the bar, whatever the width.
+	local function gauge(key: string, label: Node, value: number?, spans: { Span }, level: Level, due: string?): Node
 		local children: { Node } = {
 			ui.node("row", { key = "line", justify = "between", align = "baseline", gap = "md" }, {
 				with(label, { key = "label", truncate = "end" }),
-				ui.node("text", { key = "value", spans = spans }),
+				ui.node("text", { key = "value", spans = spans, wrap = "none", basis = "content" }),
 			}),
 		}
 		if value ~= nil then
 			table.insert(children, ui.node("meter", { key = "bar", value = value, size = "md", tone = VIEW_TONE[level] }))
+		end
+		if due ~= nil then
+			table.insert(children, ui.node("text", { key = "due", role = DUE_ROLE, spans = { ui.span(due, "muted") }, truncate = "end" }))
 		end
 		return ui.node("col", { key = key, gap = "xs" }, children)
 	end
@@ -337,21 +340,19 @@ function M.new(ui: UI): View
 		local ratio: number? = nil
 		local level: Level = "muted"
 		local spans: { Span }
+		local due: string? = nil
 		if remaining ~= nil and grant ~= nil then
 			if grant > 0 then
 				ratio = math.clamp(remaining / grant, 0, 1)
 				level = format.level((ratio :: number) * 100)
 			end
 			local cycle = f.cycle(credits.cycle_end)
-			spans = value_spans(
-				T.credits.value(f.money(remaining), f.money(grant)),
-				level,
-				if cycle ~= nil then T.credits.expires(cycle) else nil
-			)
+			due = if cycle ~= nil then T.credits.expires(cycle) else nil
+			spans = value_spans(T.credits.value(f.money(remaining), f.money(grant)), level)
 		else
 			spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 		end
-		table.insert(body, gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level))
+		table.insert(body, gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level, due))
 		if remaining == 0 and grant ~= nil then
 			table.insert(body, note("zero", T.credits.zero))
 		end
@@ -390,8 +391,9 @@ function M.new(ui: UI): View
 					"w" .. tostring(i),
 					label(format.window_label(window)),
 					if pct ~= nil then pct / 100 else nil,
-					value_spans(text, level, f.resets_suffix(window.reset_at)),
-					level
+					value_spans(text, level),
+					level,
+					f.resets_suffix(window.reset_at)
 				)
 			)
 		end
@@ -434,15 +436,22 @@ function M.new(ui: UI): View
 		return ui.card(format.account_name(account), body, props)
 	end
 
-	-- The OpenRouter balance as a card among the accounts: the amount or the
-	-- state, then the hint that goes with it.
+	-- The OpenRouter balance as a card among the accounts: the amount as the
+	-- card's large figure, else the state; then the hint that goes with it.
 	local function balance_card(balance: any, key: string, f: F): Node
 		local state = format.state_text(balance, "balance", balance.vendor)
 		local amount = util.finite(balance.balance_usd)
-		local spans = if amount ~= nil
-			then value_spans(f.money(amount), "good")
-			else { ui.span(state.label, VALUE_TOKEN[state.level]) }
-		local body: { Node } = { gauge("balance", label(T.balance.row), nil, spans, "muted") }
+		local body: { Node }
+		if amount ~= nil then
+			body = {
+				ui.node("col", { key = "balance", gap = "none" }, {
+					ui.node("text", { key = "amount", role = FIGURE_ROLE, spans = { ui.span(f.money(amount)) }, wrap = "none" }),
+					note("sub", T.balance.account),
+				}),
+			}
+		else
+			body = { gauge("balance", label(T.balance.row), nil, { ui.span(state.label, VALUE_TOKEN[state.level]) }, "muted") }
+		end
 		if state.hint ~= nil then
 			table.insert(body, note("hint", state.hint))
 		end

@@ -173,9 +173,10 @@ attempts stop for that source until you press Refresh.
   account count and when it last updated. Under it, up to four tiles: Tightest
   limit and Next reset, then API credits when an account has a credits block,
   and OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is
-  a grid of cards: one per account, with each usage window's value and bar and
-  then the API credits (a failed read shows its state in the card's head), and
-  one for the OpenRouter balance. Cards come in rows of at most four, as
+  a grid of cards: one per account, with each usage window's value and bar,
+  its reset time under the bar, then the API credits and when they expire (a
+  failed read shows its state in the card's head), and one for the OpenRouter
+  balance, drawn large. Cards come in rows of at most four, as
   even as the count allows (five cards are 3 + 2), and a row wraps by the
   panel's own width, not the window's: four cards draw as one row, 2 × 2 or
   one column, never 3 + 1.
