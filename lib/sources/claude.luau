@@ -1,8 +1,10 @@
 --!strict
--- Claude subscription windows from the read-only OAuth usage endpoint
--- (port of ai_limits/sources/claude.py).
+-- Claude subscription windows from the OAuth usage endpoint (port of
+-- ai_limits/sources/claude.py). An expired login is renewed first
+-- (lib/renew.luau), then read with its new token.
 
 local creds = require("../creds")
+local renew = require("../renew")
 local http = require("../http")
 local result = require("../result")
 local types = require("../types")
@@ -137,7 +139,7 @@ function claude.parse_usage(payload: { [string]: any }): { [string]: any }
 	}
 end
 
--- Reads one login's usage without refreshing or persisting its token.
+-- Reads one login's usage, renewing the login first when it has expired.
 function claude.fetch(
 	deps: Deps,
 	spec: AccountSpec,
@@ -145,17 +147,13 @@ function claude.fetch(
 	done: (SourceResult) -> (),
 	alive: (() -> boolean)?
 )
-	creds.read_claude_login(deps, spec.config_dir, deps.now(), function(login, state, reason)
-		if login == nil then
-			done(result.make(state or "no-credentials", reason))
-			return
-		end
+	local function usage(token: string, plan: string?, store: string)
 		if alive ~= nil and not alive() then
 			done(result.make("timeout"))
 			return
 		end
 		local headers = {
-			{ name = "Authorization", value = "Bearer " .. login.token },
+			{ name = "Authorization", value = "Bearer " .. token },
 			{ name = "Accept", value = "application/json" },
 			{ name = "anthropic-beta", value = "oauth-2025-04-20" },
 		}
@@ -181,8 +179,8 @@ function claude.fetch(
 			end
 			local state = if not parsed.has_session and has_week then "no-session" else "ok"
 			done(result.make(state, nil, nil, {
-				plan = login.plan,
-				store = login.store,
+				plan = plan,
+				store = store,
 				windows = parsed.windows,
 				extra_usage = parsed.extra_usage,
 				ignored_fields = parsed.ignored_fields,
@@ -190,6 +188,26 @@ function claude.fetch(
 				codex_credits = nil,
 			}))
 		end)
+	end
+
+	creds.read_claude_login(deps, spec.config_dir, deps.now(), function(login, state, reason, expired)
+		if login ~= nil then
+			usage(login.token, login.plan, login.store)
+		elseif expired ~= nil then
+			if alive ~= nil and not alive() then
+				done(result.make("timeout"))
+				return
+			end
+			renew.claude(deps, expired, timeout_ms, function(token, renew_state, renew_reason, status)
+				if token == nil then
+					done(result.make(renew_state or "token-expired", renew_reason, status))
+				else
+					usage(token, expired.plan, expired.store)
+				end
+			end, alive)
+		else
+			done(result.make(state or "no-credentials", reason))
+		end
 	end, alive)
 end
 

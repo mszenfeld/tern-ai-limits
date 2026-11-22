@@ -64,9 +64,10 @@ local function unquote(quoted: string): string
 	return table.concat(out)
 end
 
--- The URL, headers (name → value) and header list of a curl config.
-function fake.parse_config(text: string): (string?, { [string]: string }, { { name: string, value: string } })
+-- The URL, headers (name → value), header list and body of a curl config.
+function fake.parse_config(text: string): (string?, { [string]: string }, { { name: string, value: string } }, string?)
 	local url = nil
+	local body = nil
 	local headers = {}
 	local list = {}
 	for line in string.gmatch(text, "[^\n]+") do
@@ -75,6 +76,8 @@ function fake.parse_config(text: string): (string?, { [string]: string }, { { na
 			local value = unquote(quoted)
 			if name == "url" then
 				url = value
+			elseif name == "data-binary" then
+				body = value
 			elseif name == "header" then
 				local header_name, header_value = string.match(value, "^([^:]+): (.*)$")
 				if header_name ~= nil then
@@ -84,7 +87,7 @@ function fake.parse_config(text: string): (string?, { [string]: string }, { { na
 			end
 		end
 	end
-	return url, headers, list
+	return url, headers, list, body
 end
 
 local function auth_of(headers: { [string]: string }): string?
@@ -207,8 +210,11 @@ function fake.deps(opts: any?): any
 		table.insert(deps.calls.run, call)
 		local key = fake.key(argv)
 		if key == fake.key(fake.CURL_ARGV) then
-			local url, headers = fake.parse_config(run_opts.stdin or "")
-			table.insert(deps.calls.http, { url = url, headers = headers, config = run_opts.stdin, timeout_ms = run_opts.timeout_ms })
+			local url, headers, _, body = fake.parse_config(run_opts.stdin or "")
+			table.insert(
+				deps.calls.http,
+				{ url = url, headers = headers, body = body, config = run_opts.stdin, timeout_ms = run_opts.timeout_ms }
+			)
 			local auth = auth_of(headers)
 			local best = nil
 			for _, route in deps.routes do
@@ -224,7 +230,7 @@ function fake.deps(opts: any?): any
 			end
 			local answer = best.answer
 			if type(answer) == "function" then
-				answer = answer(url, headers)
+				answer = answer(url, headers, body)
 			end
 			if answer == fake.HANG then
 				table.insert(deps.hung, { kind = "http", argv = call.argv, done = done })

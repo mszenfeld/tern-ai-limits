@@ -188,6 +188,9 @@ M.text = {
 		network = "The source could not be reached because of a network error.",
 		bad_response = "The source returned an unreadable response.",
 		invalid_header = "A stored key or login field contains invalid characters. Store it again or sign in again.",
+		renew_rejected = "Anthropic did not renew this login. Sign in again with Claude Code (/login) for this config dir.",
+		renew_not_saved = "A renewed login could not be saved where Claude Code keeps it. Sign in again with Claude Code "
+			.. "(/login) for this config dir.",
 		unknown_field = "unknown field",
 		config_not_list = function(field: string): string
 			return "Invalid setting (" .. field .. "): expected a list."
@@ -377,6 +380,8 @@ local SIMPLE_HINTS: { [string]: string } = {
 	["bad-response"] = T.hint.bad_response,
 	["too-many-accounts"] = T.hint.too_many,
 	["invalid-header"] = T.hint.invalid_header,
+	["renew-rejected"] = T.hint.renew_rejected,
+	["renew-not-saved"] = T.hint.renew_not_saved,
 }
 
 -- The label, level and hint of a source record (`limits`, `credits` or a

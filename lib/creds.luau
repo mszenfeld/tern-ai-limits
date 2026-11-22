@@ -1,6 +1,7 @@
 --!strict
--- Reads Claude Code and Codex logins without refreshing tokens or writing
--- credentials (port of ai_limits/creds.py, with callbacks instead of raises).
+-- Reads Claude Code and Codex logins (port of ai_limits/creds.py, with
+-- callbacks instead of raises). An expired Claude login comes back with what
+-- lib/renew.luau needs to renew it; this module itself never writes.
 -- Login tokens stay in memory: never log, cache or display them.
 
 local types = require("./types")
@@ -17,8 +18,22 @@ export type Login = {
 	residency: string?,
 }
 
--- done(login) on success, done(nil, state, reason) on failure.
-export type LoginDone = (login: Login?, state: string?, reason: string?) -> ()
+-- An expired Claude login that holds a refresh token: the stored JSON as it
+-- was read, its tokens, and where it came from.
+export type ExpiredLogin = {
+	raw: string,
+	access_token: string,
+	refresh_token: string,
+	scopes: { string }?,
+	plan: string?,
+	store: string, -- "keychain" | "file"
+	service: string?, -- the Keychain service, for "keychain"
+	path: string?, -- the credentials file, for "file"
+}
+
+-- done(login) on success, done(nil, state, reason) on failure; an expired
+-- Claude login that can be renewed also passes `expired`.
+export type LoginDone = (login: Login?, state: string?, reason: string?, expired: ExpiredLogin?) -> ()
 
 local creds = {}
 
@@ -57,25 +72,26 @@ local function parse_login(deps: Deps, text: string): { [string]: any }?
 	return nil
 end
 
--- The decoded login file, or nil plus "missing" or "unreadable".
-local function read_login_file(deps: Deps, path: string): ({ [string]: any }?, string?)
+-- The decoded login file and its text, or nil plus "missing" or "unreadable".
+local function read_login_file(deps: Deps, path: string): ({ [string]: any }?, string?, string?)
 	local text, err = deps.read_file(path, creds.MAX_LOGIN_BYTES)
 	if text == nil then
-		return nil, if err == "missing" then "missing" else "unreadable"
+		return nil, if err == "missing" then "missing" else "unreadable", nil
 	end
 	local payload = parse_login(deps, text)
 	if payload == nil then
-		return nil, "unreadable"
+		return nil, "unreadable", nil
 	end
-	return payload, nil
+	return payload, nil, text
 end
 
--- Reads one Keychain item as JSON: done(payload) when found, done(nil) when
--- absent (status 44), done(nil, state, reason) when the lookup failed.
+-- Reads one Keychain item as JSON: done(payload, nil, nil, text) when found,
+-- done(nil) when absent (status 44), done(nil, state, reason) when the lookup
+-- failed.
 function creds.read_keychain_json(
 	deps: Deps,
 	argv: { string },
-	done: (payload: { [string]: any }?, state: string?, reason: string?) -> ()
+	done: (payload: { [string]: any }?, state: string?, reason: string?, text: string?) -> ()
 )
 	deps.run(argv, { timeout_ms = creds.KEYCHAIN_TIMEOUT_MS }, function(r)
 		if r.timed_out then
@@ -85,7 +101,7 @@ function creds.read_keychain_json(
 			if payload == nil then
 				done(nil, "no-credentials", "unreadable-login")
 			else
-				done(payload)
+				done(payload, nil, nil, (string.gsub(r.stdout, "\n$", "")))
 			end
 		elseif r.status == 44 then
 			done(nil)
@@ -118,21 +134,33 @@ local function stopped(alive: (() -> boolean)?): boolean
 	return alive ~= nil and not alive()
 end
 
+-- The scopes of a stored login, when it lists them.
+local function scopes_of(value: any): { string }?
+	if not util.is_list(value) or #value == 0 then
+		return nil
+	end
+	local scopes: { string } = {}
+	for _, scope in value do
+		if type(scope) ~= "string" then
+			return nil
+		end
+		table.insert(scopes, scope)
+	end
+	return scopes
+end
+
 -- Claude: the macOS Keychain first, then `.credentials.json` only when the
 -- item is absent. A denial or timeout never falls back to the file.
 function creds.read_claude_login(deps: Deps, config_dir: string?, now: number, done: LoginDone, alive: (() -> boolean)?)
 	local directory = config_dir or (deps.home .. "/.claude")
+	local service = creds.claude_keychain_service(deps, if config_dir ~= nil then directory else nil)
+	local file = directory .. "/.credentials.json"
 
-	local function from_payload(payload: { [string]: any }, store: string)
+	local function from_payload(payload: { [string]: any }, store: string, raw: string)
 		local oauth = payload.claudeAiOauth
 		local token = if util.is_object(oauth) then nonempty(oauth.accessToken) else nil
 		if token == nil then
 			done(nil, "no-credentials", "unreadable-login")
-			return
-		end
-		local expires_at, state, reason = expiration(oauth.expiresAt, now, 1000)
-		if state ~= nil then
-			done(nil, state, reason)
 			return
 		end
 		local subscription = nonempty(oauth.subscriptionType)
@@ -141,6 +169,25 @@ function creds.read_claude_login(deps: Deps, config_dir: string?, now: number, d
 		local multiplier = if tier ~= nil then string.match(tier, "(%d+)x") else nil
 		if plan ~= nil and multiplier ~= nil then
 			plan ..= " " .. multiplier .. "x"
+		end
+		local expires_at, state, reason = expiration(oauth.expiresAt, now, 1000)
+		if state ~= nil then
+			local refresh = nonempty(oauth.refreshToken)
+			if state == "token-expired" and refresh ~= nil then
+				done(nil, state, reason, {
+					raw = raw,
+					access_token = token,
+					refresh_token = refresh,
+					scopes = scopes_of(oauth.scopes),
+					plan = plan,
+					store = store,
+					service = if store == "keychain" then service else nil,
+					path = if store == "file" then file else nil,
+				})
+			else
+				done(nil, state, reason)
+			end
+			return
 		end
 		done({
 			token = token,
@@ -153,8 +200,8 @@ function creds.read_claude_login(deps: Deps, config_dir: string?, now: number, d
 	end
 
 	local function from_file()
-		local payload, err = read_login_file(deps, directory .. "/.credentials.json")
-		if payload == nil then
+		local payload, err, text = read_login_file(deps, file)
+		if payload == nil or text == nil then
 			if err == "missing" then
 				done(nil, "not-logged-in")
 			else
@@ -162,21 +209,20 @@ function creds.read_claude_login(deps: Deps, config_dir: string?, now: number, d
 			end
 			return
 		end
-		from_payload(payload, "file")
+		from_payload(payload, "file", text)
 	end
 
 	if deps.platform ~= "macos" then
 		from_file()
 		return
 	end
-	local service = creds.claude_keychain_service(deps, if config_dir ~= nil then directory else nil)
-	creds.read_keychain_json(deps, { creds.SECURITY, "find-generic-password", "-s", service, "-w" }, function(payload, state, reason)
+	creds.read_keychain_json(deps, { creds.SECURITY, "find-generic-password", "-s", service, "-w" }, function(payload, state, reason, text)
 		if stopped(alive) then
 			done(nil, "timeout")
 		elseif state ~= nil then
 			done(nil, state, reason)
-		elseif payload ~= nil then
-			from_payload(payload, "keychain")
+		elseif payload ~= nil and text ~= nil then
+			from_payload(payload, "keychain", text)
 		else
 			from_file()
 		end

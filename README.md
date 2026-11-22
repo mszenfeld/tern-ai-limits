@@ -182,18 +182,19 @@ successful data stays visible next to the latest error state.
 
 ## Permissions & privacy
 
-The plugin makes only GET requests, to these five endpoints:
+The plugin makes GET requests to these five endpoints, and one POST:
 
 | Endpoint | Credential and purpose |
 |----------|------------------------|
 | `https://api.anthropic.com/api/oauth/usage` | The configured Claude Code login's OAuth token, sent as Bearer authorization; subscription usage windows. |
+| `https://platform.claude.com/v1/oauth/token` | POST, only when a Claude Code login has expired: its refresh token in the JSON body, with Claude Code's OAuth client id and the login's scopes; renews the login (below). |
 | `https://chatgpt.com/backend-api/wham/usage` | The configured Codex login's access token, sent as Bearer authorization, with account id and residency headers when present; subscription usage windows. |
 | `https://api.anthropic.com/v1/organizations/analytics/cost` | The account's Anthropic Admin key, sent in `x-api-key`; organization cost since the billing-cycle start. |
 | `https://api.openai.com/v1/organization/costs` | The account's OpenAI Admin key, sent as Bearer authorization; organization cost since the billing-cycle start. |
 | `https://openrouter.ai/api/v1/credits` | `AI_LIMITS_OPENROUTER_KEY`, sent as Bearer authorization; credits minus usage. |
 
-Every request runs `/usr/bin/curl -q --config -`. The URL and headers go to
-curl on stdin as a config file, so credentials never appear in a process's
+Every request runs `/usr/bin/curl -q --config -`. The URL, headers and body
+go to curl on stdin as a config file, so credentials never appear in a process's
 arguments; `-q` keeps curl from reading a `.curlrc`. The config allows HTTPS
 only (`proto = "=https"`), has no `location` option, so curl never follows a
 redirect and never forwards a credential to another host (a redirect is
@@ -218,9 +219,24 @@ Credential sources are limited to:
   `config.json`.
 
 Keychain items are read with `/usr/bin/security find-generic-password … -w`.
-Login files are read with a 64 KiB bound and must be regular files. The plugin
-never refreshes tokens, writes credentials or changes a Keychain item; Store
-API key only opens a terminal tab where `security` asks you for the key.
+Login files are read with a 64 KiB bound and must be regular files. Store API
+key only opens a terminal tab where `security` asks you for the key.
+
+**Claude Code logins are renewed.** A Claude Code access token lasts about
+eight hours, and only Claude Code renews it while you use it. When a source
+finds its login expired, the plugin does what Claude Code does: it trades
+the refresh token at `platform.claude.com` and stores the new tokens back
+where Claude Code keeps them, so Claude Code goes on with them. In the
+Keychain item that is `security -i` with `add-generic-password -U … -X <hex>`
+on stdin, the way Claude Code writes it; in `.credentials.json` it is the
+file itself. Only `accessToken`, `refreshToken` and `expiresAt` of
+`claudeAiOauth` change; the rest of the stored JSON (MCP logins included)
+stays byte for byte, and the plugin reads the item back to check it. A
+refresh token is single-use: the new tokens are stored even when the refresh
+that asked ran out of time. A refused refresh token (`renew-rejected`) is
+not sent again; sign in with Claude Code (`/login`) to fix it. An item too
+large for one `security -i` line (about 1.9 KB of JSON) is left alone and
+shows `token expired`. Codex logins are never written.
 
 The cache is the `cache` entry of `tern.kv`, in `kv.json` in the plugin's data
 directory. It holds whitelisted display data only: numbers, model labels,
@@ -244,8 +260,12 @@ exception messages. There is no telemetry.
   read with a size bound, which accepts regular files only.
 - API keys are macOS-only (Keychain).
 - `"accounts": {}` reads as an empty list, not as an invalid setting.
-- Expired tokens are not refreshed. Sign in again with Claude Code or Codex
-  using the same configuration directory, then press Refresh.
+- A Claude Code session open in the same configuration directory that renews
+  its token at the same moment as the plugin can find its refresh token
+  spent and ask for `/login`. The plugin renews only logins that have already
+  expired, which an active Claude Code session renews before they do.
+- Expired Codex tokens are not refreshed: run Codex with the same
+  `CODEX_HOME`.
 - `no session` means Claude returned a weekly window but no 5-hour session
   window; it is not a login failure.
 - Claude extra usage keeps the currency the API returns; amounts other than
