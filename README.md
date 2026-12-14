@@ -28,7 +28,8 @@ and the status payload work the same way, without Hermes at runtime.
 
 ## Install
 
-The repository has no remote; link the checkout:
+The repository is private on GitHub (`git@github.com:mszenfeld/tern-ai-limits.git`);
+link a checkout, so Tern runs it where it is:
 
 ```sh
 tern plugin link /Users/mef1st0/Projects/tern-ai-limits
