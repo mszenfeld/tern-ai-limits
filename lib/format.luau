@@ -25,6 +25,7 @@ export type F = {
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
 	countdown: (iso: any) -> string,
+	within: (seconds: number) -> string,
 	resets_suffix: (iso: any) -> string?,
 	stamp: (t: number) -> string,
 	weekday: (t: number) -> string,
@@ -80,6 +81,9 @@ M.text = {
 		return "updated " .. ago .. " ago"
 	end,
 	not_read = "not read yet",
+	ago = function(ago: string): string
+		return ago .. " ago"
+	end,
 	tile = { tightest = "Tightest limit", credits = "API credits", next_reset = "Next reset", none = "—" },
 	left = "left",
 	of = function(x: string): string
@@ -136,22 +140,46 @@ M.text = {
 	details = {
 		subtitle = "Where each number comes from",
 		limits_item = function(who: string): string
-			return who .. " — limits"
+			return who .. " · Limits"
 		end,
 		credits_item = function(who: string): string
-			return who .. " — API credits"
+			return who .. " · API credits"
 		end,
+		balance_item = "OpenRouter · Balance",
 		config_item = function(field: string): string
-			return "Settings — " .. field
+			return "Settings · " .. field
 		end,
 		storage_item = function(field: string): string
-			return "Storage — " .. field
+			return "Storage · " .. field
 		end,
-		item = "Item",
-		source = "Source",
+		item = "Source",
 		state = "State",
 		read = "Read",
+		next = "Next check",
 		empty = "No sources yet",
+		none = "No source selected",
+		pick = "Select a source to see where its numbers come from.",
+		soon = "within a minute",
+		paused = "paused",
+		fact = {
+			source = "Reads",
+			read = "Read",
+			tried = "Last try",
+			checks = "Checks",
+			http = "HTTP status",
+			plan = "Plan",
+			cycle = "Billing cycle",
+			spent = "Spent",
+			costs = "Costs up to",
+		},
+		every = function(interval: string, next: string): string
+			return "every " .. interval .. " · next " .. next
+		end,
+		paused_until = "paused until you press Refresh",
+		never = "not yet",
+		cycle = function(from: string, to: string): string
+			return from .. " – " .. to
+		end,
 	},
 	state = {
 		ok = "working",
@@ -322,9 +350,6 @@ M.text = {
 		updated = "Updated",
 		refreshing = "refreshing…",
 		not_read = "not read yet",
-		ago = function(ago: string): string
-			return ago .. " ago"
-		end,
 	},
 }
 
@@ -602,10 +627,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return if t ~= nil then M.ago(now - t) else nil
 	end
 
-	-- "in 1 d 18 h", "in 45 min", "in 0 min" (Hermes `countdown`).
-	local function countdown(iso: any): string
-		local t = parse(iso) or now
-		local minutes = math.max(0, math.floor((t - now) / 60))
+	-- "in 1 d 18 h", "in 45 min", "in 0 min" for a span of time (Hermes
+	-- `countdown`), and for the time until `iso`.
+	local function within(seconds: number): string
+		local minutes = math.max(0, math.floor(seconds / 60))
 		local days, hours, mins = minutes // 1440, (minutes // 60) % 24, minutes % 60
 		local parts: { string } = {}
 		if days > 0 then
@@ -618,6 +643,9 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 			table.insert(parts, tostring(mins) .. " min")
 		end
 		return "in " .. (if #parts > 0 then table.concat(parts, " ") else "0 min")
+	end
+	local function countdown(iso: any): string
+		return within((parse(iso) or now) - now)
 	end
 
 	-- "resets Tue 18:59", or nil without a reset time.
@@ -648,6 +676,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		ago = M.ago,
 		since = since,
 		countdown = countdown,
+		within = within,
 		resets_suffix = resets_suffix,
 		stamp = stamp,
 		weekday = weekday,

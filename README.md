@@ -191,11 +191,15 @@ attempts stop for that source until you press Refresh.
   even as the count allows (five cards are 3 + 2), and a row wraps by the
   panel's own width, not the window's: four cards draw as one row, 2 × 2 or
   one column, never 3 + 1.
-  **Details** lists every source with what it reads, its state and when it
-  was read, and under the table a hint for anything that needs you; the tab's
-  count says how many do.
-- Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, `r`
-  refreshes, Esc or `q` closes.
+  **Details** is a table of every source with its state, when it was read
+  and when it is read next, beside the selected source's card: what it reads,
+  when it was read and last tried, how often it is checked, its plan or its
+  billing cycle and spend, and the hint for anything that needs you (a
+  setting's card has Edit settings). Until you pick a source, the first that
+  needs you is selected; the tab's count says how many do. The card moves
+  under the table when the panel is too narrow for both.
+- Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, ↑ and ↓
+  pick a source in Details, `r` refreshes, Esc or `q` closes.
 - **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a
   ring with the account's tightest window, its label and percentage left
   (styles `bar` and `text` are there too). Hover it for every window, the API

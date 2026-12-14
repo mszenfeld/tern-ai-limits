@@ -9,9 +9,11 @@
 -- leads, then the trend of its main window since it opened (lib/history).
 -- `new(ui)` takes `tern.ui`, so tests can render the view with a stub.
 
+local due = require("./due")
 local format = require("./format")
 local history = require("./history")
 local pace = require("./pace")
+local types = require("./types")
 local util = require("./util")
 
 type UI = typeof(tern.ui)
@@ -19,13 +21,18 @@ type F = format.F
 type Level = format.Level
 type Payload = { [string]: any }
 
--- The panel's own state: which tab shows.
-export type PanelState = { tab: string }
+-- The panel's own state: which tab shows and the source Details selects.
+export type PanelState = { tab: string, selected: string? }
 
 -- What a render needs besides the payload: whether a refresh runs, the
--- `openrouter` setting (nil: read the balance once a key is stored) and the
--- readings the trend charts draw.
-export type RenderOpts = { refreshing: boolean, openrouter: boolean?, history: history.History? }
+-- `openrouter` setting (nil: read the balance once a key is stored), the
+-- readings the trend charts draw and the intervals Details counts down.
+export type RenderOpts = {
+	refreshing: boolean,
+	openrouter: boolean?,
+	history: history.History?,
+	intervals: types.Intervals?,
+}
 
 export type View = {
 	render: (payload: Payload, state: PanelState, f: F, opts: RenderOpts) -> BlockView,
@@ -37,7 +44,10 @@ local VIEW_TONE = format.VIEW_TONE
 -- The span token of a value at a level: only what needs attention is colored.
 local VALUE_TOKEN: { [string]: string } = { bad = "error", warn = "warning", muted = "muted" }
 
-local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
+-- Key legends: a key, then what it does ("" when the next key shares it).
+local LEGEND: { { string } } = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
+local DETAILS_LEGEND: { { string } } =
+	{ { "tab", "views" }, { "up", "" }, { "down", "select" }, { "r", "refresh" }, { "esc", "close" } }
 
 -- Roles panel.css styles: the centered column, the stats panel and the card
 -- rows. A row of four holds two pairs, so it breaks into 2 × 2 before one
@@ -100,25 +110,6 @@ local function needs_attention(state: format.StateText): boolean
 	return state.level == "bad" or state.level == "warn"
 end
 
--- How many sources and settings need attention: the Details tab's count.
-local function attention(payload: Payload, balances: { any }): number
-	local n = #list(payload.config_issues)
-	for _, account in list(payload.accounts) do
-		if needs_attention(format.state_text(account.limits, "limits", account.vendor)) then
-			n += 1
-		end
-		if type(account.credits) == "table" and needs_attention(format.state_text(account.credits, "credits", account.vendor)) then
-			n += 1
-		end
-	end
-	for _, balance in balances do
-		if needs_attention(format.state_text(balance, "balance", balance.vendor)) then
-			n += 1
-		end
-	end
-	return n
-end
-
 -- The balances to draw. With `openrouter` unset and no key stored the
 -- payload has none; next to the accounts the panel still shows OpenRouter,
 -- not configured, with the hint that says how to store the key.
@@ -138,10 +129,136 @@ local function balances_of(payload: Payload, openrouter: boolean?): { any }
 	return balances
 end
 
+-- One row of the Details tab: a source of numbers or a setting that needs
+-- fixing. `record` holds its state and read times, `job` the refresh kind
+-- whose interval it follows (nil for a setting), `extra` what the hint adds.
+type Source = {
+	id: string,
+	item: string,
+	icon: string,
+	description: string,
+	state: format.StateText,
+	record: { [string]: any },
+	job: string?,
+	extra: string?,
+	account: any,
+	setting: boolean,
+}
+
+-- Every source in payload order: each account's limits, then its API
+-- credits (an invalid account has its settings error alone), the balances,
+-- then the settings that need fixing. Row ids are unique.
+local function sources(payload: Payload, balances: { any }): { Source }
+	local out: { Source } = {}
+	local used: { [string]: boolean } = {}
+	for i, account in list(payload.accounts) do
+		local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
+		local who = format.account_name(account, true)
+		local valid = type(account.credits) == "table"
+		local icon = if valid then provider_icon(account.vendor) else "warn"
+		local limits = if type(account.limits) == "table" then account.limits else {}
+		local ignored: { string } = {}
+		for _, name in list(limits.ignored_fields) do
+			table.insert(ignored, tostring(name))
+		end
+		table.insert(out, {
+			id = unique(used, id .. ":limits"),
+			item = T.details.limits_item(who),
+			icon = icon,
+			description = format.source_description(account, "limits"),
+			state = format.state_text(limits, "limits", account.vendor),
+			record = limits,
+			job = if valid then "windows" else nil,
+			extra = if #ignored > 0 then T.limits.also_had(table.concat(ignored, ", ")) else nil,
+			account = account,
+			setting = not valid,
+		})
+		if valid then
+			table.insert(out, {
+				id = unique(used, id .. ":credits"),
+				item = T.details.credits_item(who),
+				icon = icon,
+				description = format.source_description(account, "credits"),
+				state = format.state_text(account.credits, "credits", account.vendor),
+				record = account.credits,
+				job = "costs",
+				account = account,
+				setting = false,
+			})
+		end
+	end
+	for _, balance in balances do
+		table.insert(out, {
+			id = unique(used, if type(balance.id) == "string" then balance.id else "openrouter"),
+			item = T.details.balance_item,
+			icon = provider_icon("openrouter"),
+			description = T.source.openrouter(balance.key_name, balance.key_service),
+			state = format.state_text(balance, "balance", balance.vendor),
+			record = balance,
+			job = "balance",
+			setting = false,
+		})
+	end
+	for _, issue in list(payload.config_issues) do
+		local field = if type(issue.field) == "string" then issue.field else T.hint.unknown_field
+		local storage = issue.reason == "storage-error"
+		table.insert(out, {
+			id = unique(used, "config:" .. field),
+			item = if storage then T.details.storage_item(field) else T.details.config_item(field),
+			icon = "gear",
+			description = if storage then T.source.storage else T.source.config,
+			state = { label = T.state.error, level = "bad", hint = format.issue_hint(issue) },
+			record = {},
+			setting = true,
+		})
+	end
+	return out
+end
+
+-- How many sources and settings need attention: the Details tab's count.
+local function attention(list_of: { Source }): number
+	local n = 0
+	for _, source in list_of do
+		if needs_attention(source.state) then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- The source Details selects: `wanted` while it is listed, else the first
+-- that needs attention, else the first.
+local function pick(list_of: { Source }, wanted: string?): Source?
+	local first: Source? = nil
+	for _, source in list_of do
+		if source.id == wanted then
+			return source
+		end
+		if first == nil and needs_attention(source.state) then
+			first = source
+		end
+	end
+	return first or list_of[1]
+end
+
 local M = {}
 
 -- The node id of the tab strip, for the block's `select` events.
 M.TABS_ID = "main.page.tabs"
+-- The node id of the Details table, for its `select` events.
+M.SOURCES_ID = VIEW_ID .. ".list.sources"
+
+-- The row ids of the Details tab in order, and the one it selects for
+-- `wanted`: what the block's ↑ and ↓ move through.
+function M.source_ids(payload: Payload, openrouter: boolean?, wanted: string?): ({ string }, string?)
+	local listed = sources(payload, balances_of(payload, openrouter))
+	local ids: { string } = {}
+	for _, source in listed do
+		table.insert(ids, source.id)
+	end
+	local selected = pick(listed, wanted)
+	return ids, if selected ~= nil then selected.id else nil
+end
 
 -- How many cards each row of the grid holds: rows of at most four, as even
 -- as the count allows (5 → 3 + 2, 7 → 4 + 3, 9 → 3 + 3 + 3).
@@ -488,8 +605,8 @@ function M.new(ui: UI): View
 		return ui.node("stats", { key = "stats", role = STATS_ROLE, items = items })
 	end
 
-	local function tabs(state: PanelState, payload: Payload, balances: { any }): Node
-		local count = attention(payload, balances)
+	local function tabs(state: PanelState, listed: { Source }): Node
+		local count = attention(listed)
 		local details: { Span } = if count > 0
 			then { ui.span(T.tabs.details .. " "), ui.span(tostring(count), "warning") }
 			else { ui.span(T.tabs.details) }
@@ -729,118 +846,163 @@ function M.new(ui: UI): View
 		})
 	end
 
-	-- Every source with its state, one table row each (Hermes DetailsPanel),
-	-- then the hints of the rows that have one, keyed by their item.
-	local function details(payload: Payload, balances: { any }, f: F): Node
-		local rows: { TableRow } = {}
-		local hints: { { Spans } } = {}
-		local used: { [string]: boolean } = {}
-		local function add(
-			id: string,
-			item: string,
-			icon: string,
-			source: string,
-			state: format.StateText,
-			read: any,
-			extra: string?
-		)
-			local cell: TextCell = { text = state.label, dot = VIEW_TONE[state.level], title = state.hint }
-			table.insert(rows, {
-				id = unique(used, id),
-				cells = { { text = item, icon = icon } :: TextCell, source, cell, f.reset(read) or "" },
-			})
-			local hint = state.hint
-			if extra ~= nil then
-				hint = if hint ~= nil then hint .. " " .. extra else extra
-			end
-			if hint ~= nil then
-				table.insert(hints, { item, hint })
-			end
+	-- When a source is read next, from its last attempt and its interval:
+	-- the countdown, "within a minute" once it is due (the host ticks every
+	-- minute), "paused" after a Keychain denial or timeout, which wait for a
+	-- manual refresh. Nil for a setting or a source never attempted.
+	local function next_check(source: Source, f: F, intervals: types.Intervals?): (string?, number?)
+		local attempted = if type(source.record.attempted_at) == "string"
+			then util.parse_iso(source.record.attempted_at)
+			else nil
+		if source.job == nil or intervals == nil or attempted == nil then
+			return nil, nil
 		end
-
-		for i, account in list(payload.accounts) do
-			local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
-			local who = format.account_name(account)
-			local icon = if account.credits == nil then "warn" else provider_icon(account.vendor)
-			local limits = if type(account.limits) == "table" then account.limits else {}
-			local ignored: { string } = {}
-			for _, name in list(limits.ignored_fields) do
-				table.insert(ignored, tostring(name))
-			end
-			add(
-				id .. ":limits",
-				T.details.limits_item(who),
-				icon,
-				format.source_description(account, "limits"),
-				format.state_text(limits, "limits", account.vendor),
-				limits.fetched_at,
-				if #ignored > 0 then T.limits.also_had(table.concat(ignored, ", ")) else nil
-			)
-			local credits = if type(account.credits) == "table" then account.credits else limits
-			add(
-				id .. ":credits",
-				T.details.credits_item(who),
-				icon,
-				format.source_description(account, "credits"),
-				format.state_text(credits, "credits", account.vendor),
-				credits.fetched_at
-			)
+		local reason = source.record.reason
+		if reason == "keychain-denied" or reason == "keychain-timeout" then
+			return T.details.paused, nil
 		end
-		for _, balance in balances do
-			add(
-				if type(balance.id) == "string" then balance.id else "openrouter",
-				format.vendor_name("openrouter"),
-				provider_icon("openrouter"),
-				T.source.openrouter(balance.key_name, balance.key_service),
-				format.state_text(balance, "balance", balance.vendor),
-				balance.fetched_at
-			)
-		end
-		for _, issue in list(payload.config_issues) do
-			local field = if type(issue.field) == "string" then issue.field else T.hint.unknown_field
-			local storage = issue.reason == "storage-error"
-			add(
-				"config:" .. field,
-				if storage then T.details.storage_item(field) else T.details.config_item(field),
-				"gear",
-				if storage then T.source.storage else T.source.config,
-				{ label = T.state.error, level = "bad", hint = format.issue_hint(issue) },
-				nil
-			)
-		end
-
-		local cols: { Col } = {
-			{ id = "item", head = T.details.item, grow = 1, priority = 3 },
-			{ id = "source", head = T.details.source, grow = 2, priority = 1 },
-			{ id = "state", head = T.details.state, priority = 2 },
-			{ id = "read", head = T.details.read, align = "end", mono = true, priority = 0 },
-		}
-		local children: { Node } = {
-			note("subtitle", T.details.subtitle),
-			with(ui.table(cols, rows, { empty = { ui.span(T.details.empty, "muted") } }), { key = "sources" }),
-		}
-		if #hints > 0 then
-			table.insert(children, with(ui.kv(hints), { key = "hints" }))
-		end
-		return ui.node("col", { key = "view", gap = "md" }, children)
+		local interval = due.interval(intervals, source.job :: string)
+		local left = attempted + interval - f.now
+		return if left < 60 then T.details.soon else f.within(left), interval
 	end
 
-	local function legend(): Node
+	-- A moment read, as a fact: "08:41 · 2 min ago".
+	local function moment(iso: any, f: F): { Span }
+		local at, since = f.reset(iso), f.since(iso)
+		if at == nil or since == nil then
+			return { ui.span(T.details.never, "muted") }
+		end
+		return { ui.span(at, "mono"), ui.span(" · " .. T.ago(since), "muted") }
+	end
+
+	-- The selected source's card: what it reads, when, how often, the facts
+	-- of its kind, then its hint, in warning when it needs you. A setting
+	-- carries Edit settings.
+	local function detail(source: Source?, f: F, intervals: types.Intervals?): Node
+		local props: { [string]: any } = { key = "detail", min = { w = "44ch" }, max = { w = "56ch" } }
+		if source == nil then
+			return ui.card(T.details.none, { note("pick", T.details.pick) }, props)
+		end
+		local record = source.record
+		local facts: { { Spans } } = {}
+		local function fact(name: string, value: Spans)
+			local item: { Spans } = { name, value }
+			table.insert(facts, item)
+		end
+		fact(T.details.fact.source, source.description)
+		if not source.setting then
+			fact(T.details.fact.read, moment(record.fetched_at, f))
+			if record.attempted_at ~= nil and record.attempted_at ~= record.fetched_at then
+				fact(T.details.fact.tried, moment(record.attempted_at, f))
+			end
+			local next, interval = next_check(source, f, intervals)
+			if next == T.details.paused then
+				fact(T.details.fact.checks, { ui.span(T.details.paused_until, "warning") })
+			elseif next ~= nil and interval ~= nil then
+				fact(T.details.fact.checks, T.details.every(f.approx(interval), next))
+			end
+		end
+		local status = util.finite(record.http_status)
+		if status ~= nil then
+			fact(T.details.fact.http, { ui.span(tostring(status), "mono") })
+		end
+		if source.job == "windows" and type(source.account.plan) == "string" then
+			fact(T.details.fact.plan, source.account.plan)
+		elseif source.job == "costs" then
+			local from, to = f.cycle(record.cycle_start), f.cycle(record.cycle_end)
+			if from ~= nil and to ~= nil then
+				fact(T.details.fact.cycle, T.details.cycle(from, to))
+			end
+			local spent, grant = util.finite(record.spent_usd), util.finite(record.grant_usd)
+			if spent ~= nil and grant ~= nil then
+				fact(T.details.fact.spent, { ui.span(f.money(spent), "mono"), ui.span(" " .. T.of(f.money(grant)), "muted") })
+			end
+			if type(record.data_as_of) == "string" then
+				fact(T.details.fact.costs, moment(record.data_as_of, f))
+			end
+		end
+		local children: { Node } = {
+			with(ui.badge(source.state.label, VIEW_TONE[source.state.level]), { key = "status" }),
+			with(ui.kv(facts), { key = "facts" }),
+		}
+		local hint = source.state.hint
+		if source.extra ~= nil then
+			hint = if hint ~= nil then hint .. " " .. source.extra else source.extra
+		end
+		if hint ~= nil then
+			table.insert(children, note("hint", hint, if needs_attention(source.state) then "warning" else "muted"))
+		end
+		if source.setting then
+			table.insert(children, ui.button(T.empty.edit, { key = "edit", size = "sm", icon = "gear", actions = { click = "settings" } }))
+		end
+		props.icon = source.icon
+		props["end"] = VIEW_ID .. ".detail.status"
+		return ui.card(source.item, children, props)
+	end
+
+	-- Every source as a row of a selectable table (what it is, its state,
+	-- when it was read and is read next) beside the selected one's card.
+	-- The table wraps under the card when the panel is too narrow for both.
+	local function details(listed: { Source }, state: PanelState, f: F, intervals: types.Intervals?): Node
+		local selected = pick(listed, state.selected)
+		-- The node form keys a row's cells by column id; TableRow types the
+		-- builder's positional cells.
+		local rows: { { [string]: any } } = {}
+		for _, source in listed do
+			local since = f.since(source.record.fetched_at)
+			local next = next_check(source, f, intervals)
+			table.insert(rows, {
+				id = source.id,
+				cells = {
+					item = { text = source.item, icon = source.icon } :: TextCell,
+					state = { text = source.state.label, dot = VIEW_TONE[source.state.level] } :: TextCell,
+					read = { ui.span(if since ~= nil then T.ago(since) else T.tile.none, "muted") },
+					next = { ui.span(next or "", "muted") },
+				},
+			})
+		end
+		local cols: { Col } = {
+			{ id = "item", head = T.details.item, grow = 1, priority = 9 },
+			{ id = "state", head = T.details.state, priority = 8 },
+			{ id = "read", head = T.details.read, align = "end", mono = true, priority = 6 },
+			{ id = "next", head = T.details.next, align = "end", mono = true, priority = 3 },
+		}
+		return ui.node("row", { key = "view", gap = "lg", align = "start", wrap = true }, {
+			ui.node("col", { key = "list", gap = "sm", grow = 1, basis = 0, min = { w = "44ch" } }, {
+				note("subtitle", T.details.subtitle),
+				ui.node("table", {
+					key = "sources",
+					cols = cols,
+					rows = rows,
+					selectable = true,
+					selected = if selected ~= nil then selected.id else nil,
+					empty = { ui.span(T.details.empty, "muted") },
+				}),
+			}),
+			detail(selected, f, intervals),
+		})
+	end
+
+	local function legend(tab: string): Node
 		local spans: { Span } = {}
-		for _, entry in LEGEND do
+		local entries: { { string } } = if tab == "details" then DETAILS_LEGEND else LEGEND
+		for _, entry in entries do
 			table.insert(spans, ui.span(entry[1], "key"))
-			table.insert(spans, ui.span(" " .. entry[2] .. "  ", "muted"))
+			if entry[2] ~= "" then
+				table.insert(spans, ui.span(" " .. entry[2] .. "  ", "muted"))
+			end
 		end
 		return ui.node("text", { key = "keys", spans = spans })
 	end
 
 	local function render(payload: Payload, state: PanelState, f: F, opts: RenderOpts): BlockView
 		local balances = balances_of(payload, opts.openrouter)
+		local listed = sources(payload, balances)
 		local current: Node
 		if payload.updated_at == nil and opts.refreshing then
 			current = ui.node("shimmer", { key = "view", text = T.loading })
 		elseif state.tab == "details" then
-			current = details(payload, balances, f)
+			current = details(listed, state, f, opts.intervals)
 		else
 			current = overview(payload, balances, f, opts.history)
 		end
@@ -849,11 +1011,11 @@ function M.new(ui: UI): View
 		if strip ~= nil then
 			table.insert(page, strip)
 		end
-		table.insert(page, tabs(state, payload, balances))
+		table.insert(page, tabs(state, listed))
 		table.insert(page, current)
 		return {
 			main = ui.col({ ui.node("col", { key = "page", gap = "lg", role = PAGE_ROLE }, page) }),
-			dock = ui.col({ ui.node("col", { key = "page", role = PAGE_ROLE }, { legend() }) }),
+			dock = ui.col({ ui.node("col", { key = "page", role = PAGE_ROLE }, { legend(state.tab) }) }),
 		}
 	end
 
