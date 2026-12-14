@@ -4,10 +4,14 @@
 -- tabs, the active view, and the key legend in the dock. The page and the
 -- legend sit in a centered column (role `ai-limits.page`). Overview lays the
 -- accounts and the OpenRouter balance out in rows of at most four cards that
--- wrap by the panel's own width (panel.css). `new(ui)` takes `tern.ui`, so
--- tests can render the view with a stub.
+-- wrap by the panel's own width (panel.css). An account card shows each
+-- window's bar with a tick at even pace, when it resets and where its pace
+-- leads, then the trend of its main window since it opened (lib/history).
+-- `new(ui)` takes `tern.ui`, so tests can render the view with a stub.
 
 local format = require("./format")
+local history = require("./history")
+local pace = require("./pace")
 local util = require("./util")
 
 type UI = typeof(tern.ui)
@@ -18,9 +22,10 @@ type Payload = { [string]: any }
 -- The panel's own state: which tab shows.
 export type PanelState = { tab: string }
 
--- What a render needs besides the payload: whether a refresh runs, and the
--- `openrouter` setting (nil: read the balance once a key is stored).
-export type RenderOpts = { refreshing: boolean, openrouter: boolean? }
+-- What a render needs besides the payload: whether a refresh runs, the
+-- `openrouter` setting (nil: read the balance once a key is stored) and the
+-- readings the trend charts draw.
+export type RenderOpts = { refreshing: boolean, openrouter: boolean?, history: history.History? }
 
 export type View = {
 	render: (payload: Payload, state: PanelState, f: F, opts: RenderOpts) -> BlockView,
@@ -34,11 +39,14 @@ local VALUE_TOKEN: { [string]: string } = { bad = "error", warn = "warning", mut
 
 local LEGEND = { { "tab", "views" }, { "r", "refresh" }, { "esc", "close" } }
 
--- Roles panel.css styles: the centered column and the card rows. A row of
--- four holds two pairs, so it breaks into 2 × 2 before one column; a row's
--- `mark` is its card count. A gauge's reset or expiry time is a caption
--- under its bar, and the OpenRouter balance is its card's large figure.
+-- Roles panel.css styles: the centered column, the stats panel and the card
+-- rows. A row of four holds two pairs, so it breaks into 2 × 2 before one
+-- column; a row's `mark` is its card count. A gauge's reset or expiry time
+-- is a caption under its bar, a trend chart sits at its own height, and the
+-- OpenRouter balance is its card's large figure.
 local PAGE_ROLE = "ai-limits.page"
+local STATS_ROLE = "ai-limits.stats"
+local TREND_ROLE = "ai-limits.trend"
 local CARDS_ROLE = "ai-limits.cards"
 local ROW_ROLE = "ai-limits.row"
 local PAIR_ROLE = "ai-limits.pair"
@@ -158,10 +166,19 @@ function M.new(ui: UI): View
 	end
 
 	-- One level: the label and its value on a line, the bar under them when
-	-- there is a value to draw, then when it resets or expires. The value
-	-- keeps its width and the label gives way, so every value ends at the
-	-- card's edge and every time starts under the bar, whatever the width.
-	local function gauge(key: string, label: Node, value: number?, spans: { Span }, level: Level, due: string?): Node
+	-- there is a value to draw (with a tick at even pace when the level runs
+	-- on a clock), then when it resets or expires. The value keeps its width
+	-- and the label gives way, so every value ends at the card's edge and
+	-- every time starts under the bar, whatever the width.
+	local function gauge(
+		key: string,
+		label: Node,
+		value: number?,
+		spans: { Span },
+		level: Level,
+		due: { Span }?,
+		mark: { [string]: any }?
+	): Node
 		local children: { Node } = {
 			ui.node("row", { key = "line", justify = "between", align = "baseline", gap = "md" }, {
 				with(label, { key = "label", truncate = "end" }),
@@ -169,12 +186,167 @@ function M.new(ui: UI): View
 			}),
 		}
 		if value ~= nil then
-			table.insert(children, ui.node("meter", { key = "bar", value = value, size = "md", tone = VIEW_TONE[level] }))
+			table.insert(
+				children,
+				ui.node("meter", {
+					key = "bar",
+					value = value,
+					size = "md",
+					tone = VIEW_TONE[level],
+					marks = if mark ~= nil then { mark } else nil,
+				})
+			)
 		end
 		if due ~= nil then
-			table.insert(children, ui.node("text", { key = "due", role = DUE_ROLE, spans = { ui.span(due, "muted") }, truncate = "end" }))
+			table.insert(children, ui.node("text", { key = "due", role = DUE_ROLE, spans = due }))
 		end
 		return ui.node("col", { key = key, gap = "xs" }, children)
+	end
+
+	-- The tick on a bar of what is left where even use would have it by now:
+	-- at the share of the window (or cycle) still to come.
+	local function pace_mark(elapsed: number?): { [string]: any }?
+		if elapsed == nil then
+			return nil
+		end
+		local left = 1 - elapsed
+		return { at = left, title = T.pace.mark(math.round(left * 100)) }
+	end
+
+	-- When a window resets and where its use leads at the same rate:
+	-- "resets Wed 17:59 · in 2 d 4 h · runs out in ~14 h", the projection in
+	-- warning when the limit runs out before the reset.
+	local function window_due(window: any, p: pace.Pace?, f: F): { Span }?
+		local at = f.reset(window.reset_at)
+		if at == nil then
+			return nil
+		end
+		local spans: { Span } = { ui.span(T.resets(at) .. " · " .. f.countdown(window.reset_at), "muted") }
+		if p ~= nil and p.runs_out ~= nil then
+			table.insert(spans, ui.span(" · ", "muted"))
+			table.insert(spans, ui.span(T.pace.runs_out(f.approx(p.runs_out - f.now)), "warning"))
+		elseif p ~= nil and p.at_reset ~= nil then
+			table.insert(spans, ui.span(" · " .. T.pace.at_reset(math.round((1 - p.at_reset) * 100)), "muted"))
+		end
+		return spans
+	end
+
+	-- The x labels of a trend: the day (or, for a span under two days, the
+	-- hour) at each point where it changes, blank elsewhere.
+	local function axis(s: history.Series, f: F): { string }
+		local by_day = s.duration >= 2 * 86400
+		local labels: { string } = {}
+		local previous: string? = nil
+		for i = 0, history.SLOTS do
+			local t = s.start + i * s.step
+			local tick = if by_day then f.weekday(t) else f.hour(t)
+			table.insert(labels, if previous ~= nil and tick ~= previous then tick else "")
+			previous = tick
+		end
+		return labels
+	end
+
+	-- How the account's main window went since it opened: what was left at
+	-- each point beside even pace, from 100% at the start to 0 at the reset.
+	-- The x axis spans the whole window, so the line ends at now and the rest
+	-- of the window lies ahead of it. Nil without a reading of that window.
+	local function trend(account: any, windows: { any }, f: F, h: history.History?): Node?
+		if h == nil or type(account.id) ~= "string" then
+			return nil
+		end
+		local window = history.primary(windows)
+		if window == nil then
+			return nil
+		end
+		local s = history.series(h, account.id, window, f.now)
+		if s == nil then
+			return nil
+		end
+		local left: { { [string]: any } } = {}
+		local even: { { [string]: any } } = {}
+		for i = 0, history.SLOTS do
+			local t = s.start + i * s.step
+			local paced = 100 * (1 - i / history.SLOTS)
+			local value = s.values[i + 1]
+			local stamp = f.stamp(t)
+			local title = if value ~= nil
+				then T.trend.point(stamp, math.round(value), math.round(paced))
+				else T.trend.ahead(stamp, math.round(paced))
+			table.insert(left, { value = value, title = title })
+			table.insert(even, { value = paced, title = title })
+		end
+		local name = format.window_label(window)
+		return ui.node("col", { key = "trend", gap = "xs" }, {
+			note("since", T.trend.since(name, f.stamp(s.start))),
+			ui.node("chart", {
+				key = "chart",
+				role = TREND_ROLE,
+				kind = "line",
+				size = "sm",
+				min = 0,
+				max = 100,
+				unit = "%",
+				labels = axis(s, f),
+				series = {
+					{ label = T.trend.left, token = VIEW_TONE[format.level(window.remaining_pct)], values = left },
+					{ label = T.trend.even, token = "muted", values = even },
+				},
+				aria = T.trend.aria(name),
+			}),
+		})
+	end
+
+	-- A balance over the last week: its amount at each point, the area under
+	-- it filled, the latest amount beside its end. Nil without a reading.
+	local function balance_trend(balance: any, f: F, h: history.History?): Node?
+		if h == nil or type(balance.id) ~= "string" then
+			return nil
+		end
+		local s = history.balance_series(h, balance.id, f.now)
+		if s == nil then
+			return nil
+		end
+		local values: { { [string]: any } } = {}
+		for i = 0, history.SLOTS do
+			local value = s.values[i + 1]
+			local stamp = f.stamp(s.start + i * s.step)
+			table.insert(values, {
+				value = value,
+				title = if value ~= nil then T.balance.point(stamp, f.money(value)) else stamp,
+			})
+		end
+		return ui.node("col", { key = "trend", gap = "xs" }, {
+			note("since", T.balance.trend),
+			ui.node("chart", {
+				key = "chart",
+				role = TREND_ROLE,
+				kind = "area",
+				size = "sm",
+				unit = "$",
+				labels = axis(s, f),
+				series = values,
+				last = f.money(s.values[s.last]),
+				aria = T.balance.aria,
+			}),
+		})
+	end
+
+	-- What a balance went down by across its readings and, once they cover a
+	-- day, how long it lasts at that rate: "$2.40 spent in 3 d · lasts ~9 d
+	-- at this rate". Nil before an hour of readings or a cent spent.
+	local function balance_spend(balance: any, amount: number, f: F, h: history.History?): Node?
+		if h == nil or type(balance.id) ~= "string" then
+			return nil
+		end
+		local spend = history.spend(h, balance.id)
+		if spend == nil or spend.seconds < 3600 or spend.spent < 0.005 then
+			return nil
+		end
+		local text = T.balance.spent(f.money(spend.spent), f.approx(spend.seconds))
+		if spend.seconds >= 86400 and amount > 0 then
+			text ..= " · " .. T.balance.lasts(f.approx(amount / (spend.spent / spend.seconds)))
+		end
+		return ui.node("text", { key = "spend", role = DUE_ROLE, spans = { ui.span(text, "muted") } })
 	end
 
 	local function label(text: string, title: string?): Node
@@ -229,11 +401,8 @@ function M.new(ui: UI): View
 			end
 			return {
 				label = T.tile.credits,
-				value = {
-					ui.span(T.credits.approximate(f.money(credits.remaining_usd))),
-					ui.span(" " .. T.of(f.money(credits.grant_usd)), "muted"),
-				},
-				sub = table.concat(parts, " · "),
+				value = T.credits.approximate(f.money(credits.remaining_usd)),
+				sub = T.of(f.money(credits.grant_usd)) .. " · " .. table.concat(parts, " · "),
 				title = T.credits.tip,
 			}
 		end
@@ -279,12 +448,12 @@ function M.new(ui: UI): View
 			if type(reset) == "table" then
 				table.insert(items, {
 					label = T.tile.next_reset,
-					value = f.reset(reset.reset_at) or T.tile.none,
-					sub = format.vendor_name(reset.vendor, true)
+					value = f.countdown(reset.reset_at),
+					sub = (f.reset(reset.reset_at) or T.tile.none)
 						.. " · "
-						.. format.window_label(reset)
+						.. format.vendor_name(reset.vendor, true)
 						.. " · "
-						.. f.countdown(reset.reset_at),
+						.. format.window_label(reset),
 				})
 			else
 				table.insert(items, { label = T.tile.next_reset, value = T.tile.none, tone = VIEW_TONE.muted })
@@ -316,7 +485,7 @@ function M.new(ui: UI): View
 		if #items == 0 then
 			return nil
 		end
-		return ui.node("stats", { key = "stats", items = items })
+		return ui.node("stats", { key = "stats", role = STATS_ROLE, items = items })
 	end
 
 	local function tabs(state: PanelState, payload: Payload, balances: { any }): Node
@@ -340,19 +509,24 @@ function M.new(ui: UI): View
 		local ratio: number? = nil
 		local level: Level = "muted"
 		local spans: { Span }
-		local due: string? = nil
+		local due: { Span }? = nil
 		if remaining ~= nil and grant ~= nil then
 			if grant > 0 then
 				ratio = math.clamp(remaining / grant, 0, 1)
 				level = format.level((ratio :: number) * 100)
 			end
 			local cycle = f.cycle(credits.cycle_end)
-			due = if cycle ~= nil then T.credits.expires(cycle) else nil
+			if cycle ~= nil then
+				due = { ui.span(T.credits.expires(cycle) .. " · " .. f.countdown(credits.cycle_end), "muted") }
+			end
 			spans = value_spans(T.credits.value(f.money(remaining), f.money(grant)), level)
 		else
 			spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 		end
-		table.insert(body, gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level, due))
+		table.insert(
+			body,
+			gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level, due, pace_mark(pace.cycle(credits, f.now)))
+		)
 		if remaining == 0 and grant ~= nil then
 			table.insert(body, note("zero", T.credits.zero))
 		end
@@ -361,10 +535,11 @@ function M.new(ui: UI): View
 		end
 	end
 
-	-- One account as a card (Hermes accountGroup): its usage windows, then
-	-- its API credits, then notes. A failed read puts the state in a badge at
-	-- the head's end and its hint in the body.
-	local function account_card(account: any, key: string, id: string, f: F): Node
+	-- One account as a card (Hermes accountGroup): its usage windows, the
+	-- trend of its main window, then its API credits, then notes. A failed
+	-- read puts the state in a badge at the head's end and its hint in the
+	-- body.
+	local function account_card(account: any, key: string, id: string, f: F, h: history.History?): Node
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
 		local body: { Node } = {}
@@ -385,6 +560,7 @@ function M.new(ui: UI): View
 			local pct = util.finite(window.remaining_pct)
 			local level: Level = format.level(pct)
 			local text = if pct ~= nil then T.pct_left(pct) else T.no_session
+			local p = pace.window(window, f.now)
 			table.insert(
 				body,
 				gauge(
@@ -393,12 +569,17 @@ function M.new(ui: UI): View
 					if pct ~= nil then pct / 100 else nil,
 					value_spans(text, level),
 					level,
-					f.resets_suffix(window.reset_at)
+					window_due(window, p, f),
+					pace_mark(if p ~= nil then p.elapsed else nil)
 				)
 			)
 		end
 		if limits.state == "ok" and #windows == 0 then
 			table.insert(body, note("no-windows", T.limits.no_windows))
+		end
+		local chart = trend(account, windows, f, h)
+		if chart ~= nil then
+			table.insert(body, chart)
 		end
 
 		local credits = account.credits
@@ -437,8 +618,10 @@ function M.new(ui: UI): View
 	end
 
 	-- The OpenRouter balance as a card among the accounts: the amount as the
-	-- card's large figure, else the state; then the hint that goes with it.
-	local function balance_card(balance: any, key: string, f: F): Node
+	-- card's large figure, what it went down by and how long it lasts, its
+	-- trend over the last week; else the state. Then the hint that goes with
+	-- it.
+	local function balance_card(balance: any, key: string, f: F, h: history.History?): Node
 		local state = format.state_text(balance, "balance", balance.vendor)
 		local amount = util.finite(balance.balance_usd)
 		local body: { Node }
@@ -449,6 +632,14 @@ function M.new(ui: UI): View
 					note("sub", T.balance.account),
 				}),
 			}
+			local spend = balance_spend(balance, amount, f, h)
+			if spend ~= nil then
+				table.insert(body, spend)
+			end
+			local chart = balance_trend(balance, f, h)
+			if chart ~= nil then
+				table.insert(body, chart)
+			end
 		else
 			body = { gauge("balance", label(T.balance.row), nil, { ui.span(state.label, VALUE_TOKEN[state.level]) }, "muted") }
 		end
@@ -470,7 +661,7 @@ function M.new(ui: UI): View
 	-- wrapping rows: panel.css gives every card a 340 px basis, so a row
 	-- breaks where the panel's width runs out, and a row of four breaks
 	-- between its two pairs first.
-	local function grid(accounts: { any }, balances: { any }, f: F): Node
+	local function grid(accounts: { any }, balances: { any }, f: F, h: history.History?): Node
 		local entries: { { account: any, balance: any, key: string } } = {}
 		local used: { [string]: boolean } = {}
 		for i, account in accounts do
@@ -484,8 +675,8 @@ function M.new(ui: UI): View
 		local function card(i: number, parent: string): Node
 			local entry = entries[i]
 			return if entry.account ~= nil
-				then account_card(entry.account, entry.key, parent .. "." .. entry.key, f)
-				else balance_card(entry.balance, entry.key, f)
+				then account_card(entry.account, entry.key, parent .. "." .. entry.key, f, h)
+				else balance_card(entry.balance, entry.key, f, h)
 		end
 		local function wrapping(props: { [string]: any }, children: { Node }): Node
 			props.wrap, props.gap, props.align = true, "md", "stretch"
@@ -518,10 +709,10 @@ function M.new(ui: UI): View
 		return ui.node("col", { key = "view", gap = "md", role = CARDS_ROLE }, rows)
 	end
 
-	local function overview(payload: Payload, balances: { any }, f: F): Node
+	local function overview(payload: Payload, balances: { any }, f: F, h: history.History?): Node
 		local accounts = list(payload.accounts)
 		if #accounts > 0 or #balances > 0 then
-			return grid(accounts, balances, f)
+			return grid(accounts, balances, f, h)
 		end
 		local issues = list(payload.config_issues)
 		if #issues > 0 then
@@ -651,7 +842,7 @@ function M.new(ui: UI): View
 		elseif state.tab == "details" then
 			current = details(payload, balances, f)
 		else
-			current = overview(payload, balances, f)
+			current = overview(payload, balances, f, opts.history)
 		end
 		local page: { Node } = { head(payload, f, opts.refreshing) }
 		local strip = stats(payload, balances, f)

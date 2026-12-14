@@ -8,7 +8,7 @@ still use on every AI account you pay for:
 - the monthly API credits that come with those subscriptions (an estimate);
 - the OpenRouter pay-as-you-go balance.
 
-⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
+⌥⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
 per account sits in the widget bar at the foot of the window.
 
 It is a standalone Luau port of the Hermes plugin `hermes-ai-limits`: the
@@ -166,17 +166,28 @@ attempts stop for that source until you press Refresh.
 
 ## Use
 
-- **⇧⌘U** (Ctrl+Alt+Shift+U elsewhere), or **AI Limits: Show limits** in the
+- **⌥⇧⌘U** (Ctrl+Alt+Shift+M elsewhere), or **AI Limits: Show limits** in the
   palette, opens the panel as a glimpse over the current tab; a click outside
-  it closes it, and ⇧⌘U again does too.
+  it closes it, and ⌥⇧⌘U again does too.
 - The panel is a centered page at most 1400 px wide. Its head shows the
-  account count and when it last updated. Under it, up to four tiles: Tightest
-  limit and Next reset, then API credits when an account has a credits block,
-  and OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is
-  a grid of cards: one per account, with each usage window's value and bar,
-  its reset time under the bar, then the API credits and when they expire (a
-  failed read shows its state in the card's head), and one for the OpenRouter
-  balance, drawn large. Cards come in rows of at most four, as
+  account count and when it last updated. Under it, a panel of up to four
+  tiles: Tightest limit and Next reset (how long until it, then when and which
+  window), then API credits when an account has a credits block, and
+  OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is a
+  grid of cards: one per account and one for the OpenRouter balance, drawn
+  large. An account card shows each usage window's value and bar, with a tick
+  where even use would leave the bar by now. Under the bar: when the window
+  resets, how long until then, and where its use since the window opened leads
+  at the same rate: `runs out in ~14 h` in amber when the limit would run out
+  before the reset, else `~92% left at reset`. Below the windows, a chart of
+  the account's main window (its week, else its longest window) since it
+  opened: what was left at each reading beside even pace, which falls from
+  100% to 0 at the reset. Then the API credits, with the same tick for the
+  billing cycle, and when they expire. A failed read shows its state in the
+  card's head. The OpenRouter card adds what the balance went down by and,
+  after a day of readings, how long it lasts at that rate
+  (`$2.40 spent in 2 d · lasts ~8 d at this rate`), over a chart of the
+  balance in the last 7 days. Cards come in rows of at most four, as
   even as the count allows (five cards are 3 + 2), and a row wraps by the
   panel's own width, not the window's: four cards draw as one row, 2 × 2 or
   one column, never 3 + 1.
@@ -192,7 +203,11 @@ attempts stop for that source until you press Refresh.
   **AI Limits: Add widgets to the widget bar** to append the missing ones, or
   place them from palette › Edit widgets….
 - To change the shortcut, bind `plugin.ai-limits.toggle` in `settings.json`:
-  `"keybinds": { "cmd+alt+l": "plugin.ai-limits.toggle", "cmd+shift+u": "unbind" }`.
+  `"keybinds": { "cmd+alt+l": "plugin.ai-limits.toggle", "cmd+alt+shift+u": "unbind" }`.
+  Tern leaves out a plugin's default chord that its own keymap already binds.
+  Before Tern 0.9.54 the default was ⇧⌘U, which is now Tern's **Peek next
+  waiting**; `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds` takes it
+  back for this panel, in place of Peek next waiting.
 
 The host refreshes sources that are due a second after loading and then every
 minute. Refresh (`r`, the button, a widget's Refresh) asks for a manual
@@ -265,8 +280,14 @@ directory. It holds whitelisted display data only: numbers, model labels,
 plan and source names, states, times, the names of unhandled response fields
 and key names. It never holds tokens, key values, credential paths or raw
 responses. Empty lists may be written as `{}` there; the plugin reads both
-alike. Log lines are fixed texts such as `ai-limits: cache not saved`, never
-exception messages. There is no telemetry.
+alike. The `history` entry beside it feeds the charts: for each account id,
+its main window's kind, model, reset time and length, and at most 85
+readings of when the window was read and the percentage used, one per
+2-hour slot of a week; for the OpenRouter balance, when it was read and the
+amount, one per 2-hour slot. A window's readings are dropped once it has
+been over for as long again, a balance reading once it is a week old. Log
+lines are fixed texts such as `ai-limits: cache not saved`, never exception
+messages. There is no telemetry.
 
 ## Known limits
 
@@ -292,6 +313,15 @@ exception messages. There is no telemetry.
   window; it is not a login failure.
 - Claude extra usage keeps the currency the API returns; amounts other than
   USD show as a number followed by the currency code.
+- `runs out in ~…` and `~…% left at reset` assume the average rate since
+  the window opened, so a burst early in the window weighs as much as the
+  last hour. They show once a tenth of the window has gone and something has
+  been used.
+- A chart starts at the first reading the plugin took in that window (or,
+  for the balance, in the last week) and draws a straight line across the
+  time Tern was not running. Before the second reading it is a single point.
+- `lasts ~…` divides the balance by what it went down by over the readings
+  of the last week, top-ups left out, so a single large request moves it.
 
 ## Development
 

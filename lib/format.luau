@@ -26,6 +26,10 @@ export type F = {
 	since: (iso: any) -> string?,
 	countdown: (iso: any) -> string,
 	resets_suffix: (iso: any) -> string?,
+	stamp: (t: number) -> string,
+	weekday: (t: number) -> string,
+	hour: (t: number) -> string,
+	approx: (seconds: number) -> string,
 	level: (pct: any) -> Level,
 	window_label: (window: any) -> string,
 	state_text: (source: any, kind: string, vendor: any) -> StateText,
@@ -229,7 +233,21 @@ M.text = {
 		attention = "Settings need attention",
 		edit = "Edit settings",
 	},
-	balance = { account = "account balance", row = "Balance" },
+	balance = {
+		account = "account balance",
+		row = "Balance",
+		trend = "Last 7 days",
+		spent = function(amount: string, over: string): string
+			return amount .. " spent in " .. over
+		end,
+		lasts = function(within: string): string
+			return "lasts ~" .. within .. " at this rate"
+		end,
+		point = function(stamp: string, amount: string): string
+			return stamp .. " · " .. amount
+		end,
+		aria = "Balance over the last 7 days",
+	},
 	extra_usage = function(used: string, limit: string): string
 		return "Extra usage: " .. used .. " of " .. limit
 	end,
@@ -237,6 +255,33 @@ M.text = {
 		return "Codex credits: " .. x
 	end,
 	unlimited = "unlimited",
+	pace = {
+		runs_out = function(within: string): string
+			return "runs out in ~" .. within
+		end,
+		at_reset = function(pct: number): string
+			return "~" .. tostring(pct) .. "% left at reset"
+		end,
+		mark = function(pct: number): string
+			return "Even pace: " .. tostring(pct) .. "% left by now"
+		end,
+	},
+	trend = {
+		left = "Left",
+		even = "Even pace",
+		since = function(window: string, start: string): string
+			return window .. " since " .. start
+		end,
+		point = function(stamp: string, left: number, even: number): string
+			return stamp .. " · " .. tostring(left) .. "% left · even pace " .. tostring(even) .. "%"
+		end,
+		ahead = function(stamp: string, even: number): string
+			return stamp .. " · even pace " .. tostring(even) .. "%"
+		end,
+		aria = function(window: string): string
+			return window .. ": percentage left since the window opened, beside even pace"
+		end,
+	},
 	source = {
 		claude_limits = function(store: any): string
 			local from = if store == "keychain"
@@ -504,6 +549,21 @@ function M.ago(seconds: number): string
 	return tostring(math.floor(s / 86400)) .. " d"
 end
 
+-- A duration as a projection reads it, rounded to its largest units and
+-- never under a minute: "3 d 20 h", "14 h", "40 min".
+function M.approx(seconds: number): string
+	local minutes = math.max(1, math.round(seconds / 60))
+	if minutes < 60 then
+		return tostring(minutes) .. " min"
+	end
+	local hours = math.round(seconds / 3600)
+	if hours < 24 then
+		return tostring(hours) .. " h"
+	end
+	local days, rest = hours // 24, hours % 24
+	return tostring(days) .. " d" .. (if rest > 0 then " " .. tostring(rest) .. " h" else "")
+end
+
 local function parse(iso: any): number?
 	if type(iso) ~= "string" then
 		return nil
@@ -566,6 +626,18 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return if text ~= nil then T.resets(text) else nil
 	end
 
+	-- "Tue 18:59", "Tue" and "18:00" for a moment, in local time.
+	local function stamp(t: number): string
+		local lt = localtime(t)
+		return (WEEKDAYS[lt.wday] or "?") .. " " .. string.format("%02d:%02d", lt.hour, lt.min)
+	end
+	local function weekday(t: number): string
+		return WEEKDAYS[localtime(t).wday] or "?"
+	end
+	local function hour(t: number): string
+		return string.format("%02d:00", localtime(t).hour)
+	end
+
 	return {
 		now = now,
 		money = M.money,
@@ -577,6 +649,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		since = since,
 		countdown = countdown,
 		resets_suffix = resets_suffix,
+		stamp = stamp,
+		weekday = weekday,
+		hour = hour,
+		approx = M.approx,
 		level = M.level,
 		window_label = M.window_label,
 		state_text = M.state_text,

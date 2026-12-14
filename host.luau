@@ -7,6 +7,7 @@ local config = require("./lib/config")
 local deps_module = require("./lib/deps")
 local engine_module = require("./lib/engine")
 local format = require("./lib/format")
+local history_module = require("./lib/history")
 local types = require("./lib/types")
 local view_module = require("./lib/view")
 local view = view_module.new(tern.ui)
@@ -45,6 +46,24 @@ local store: types.Store = {
 
 local engine = engine_module.Engine.new(deps, store)
 
+-- The readings the trend charts draw, kept in tern.kv beside the cache and
+-- checked on the way in; a failure logs a fixed line and starts empty.
+local history = history_module.empty()
+do
+	local ok, value = pcall(tern.kv.get, "history")
+	if not ok then
+		tern.log.warn("ai-limits: history not read")
+	elseif value ~= nil then
+		history = history_module.safe(value)
+	end
+end
+
+local function record_history()
+	if history_module.record(history, engine.payload, deps.now()) and not pcall(tern.kv.set, "history", history) then
+		tern.log.warn("ai-limits: history not saved")
+	end
+end
+
 -- Open panels by pane id. A block has no close hook, so a panel whose pane
 -- is no longer listed is dropped on the next change.
 type Panel = { cx: BlockCx, tab: string }
@@ -73,6 +92,7 @@ end
 
 engine:on_change(function()
 	widgets.sync(engine, deps)
+	record_history()
 	pcall(tern.chrome.refresh)
 	render_panels()
 end)
@@ -128,7 +148,7 @@ local panel_block: BlockDef<Panel> = {
 		return format.text.title
 	end,
 	view = function(panel, _cx)
-		local opts = { refreshing = engine.refreshing, openrouter = engine.settings.openrouter }
+		local opts = { refreshing = engine.refreshing, openrouter = engine.settings.openrouter, history = history }
 		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), opts)
 	end,
 	key = function(panel, key, cx)
@@ -152,8 +172,9 @@ local panel_block: BlockDef<Panel> = {
 	end,
 	event = function(panel, ev, cx)
 		if ev.ev == "select" and ev.id == view_module.TABS_ID then
-			if table.find(TABS, ev.item) then
-				panel.tab = ev.item
+			local item = ev.item
+			if item ~= nil and table.find(TABS, item) then
+				panel.tab = item
 			end
 		elseif ev.ev == "action" and ev.act == "refresh" then
 			refresh("force")

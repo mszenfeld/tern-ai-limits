@@ -7,6 +7,7 @@ local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 local t = require("./support/t")
 local format = require("../lib/format")
+local history = require("../lib/history")
 local util = require("../lib/util")
 local view_module = require("../lib/view")
 local widgets = require("../lib/widgets")
@@ -154,8 +155,13 @@ local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
 
-local function render(payload: any, tab: string, refreshing: boolean?, openrouter: boolean?): any
-	return view.render(payload, { tab = tab }, fmt(payload), { refreshing = refreshing == true, openrouter = openrouter })
+local function render(payload: any, tab: string, refreshing: boolean?, openrouter: boolean?, h: any?): any
+	return view.render(
+		payload,
+		{ tab = tab },
+		fmt(payload),
+		{ refreshing = refreshing == true, openrouter = openrouter, history = h }
+	)
 end
 
 local function deep_copy(value: any): any
@@ -183,14 +189,17 @@ t.test("view: overview of the golden payload", function()
 		"Claude $142.00 · Codex $0.00",
 		"$9.60",
 		"Next reset",
-		"Wed 17:59",
-		"Claude · Week · in 2 d 4 h",
+		"in 2 d 4 h",
+		"Wed 17:59 · Claude · Week",
 		"5 accounts · 2 providers",
 		"no session",
 		"11% left",
-		"resets Wed 17:59",
+		"resets Wed 17:59 · in 2 d 4 h",
+		"runs out in ~14 h",
+		"~99% left at reset",
+		"runs out in ~3 d 20 h",
 		"≈ $142.00 of $200.00",
-		"expires Nov 10",
+		"expires Nov 10 · in 7 d 10 h",
 		"$0 left, further spend uses purchased credits",
 		"No usage windows reported for this login.",
 		"2 resets banked",
@@ -206,7 +215,9 @@ t.test("view: overview of the golden payload", function()
 	t.eq(tabs.p.active, "overview")
 	local stats = find_key(out.main, "stats")
 	t.eq(stats.k, "stats")
+	t.eq(stats.p.role, "ai-limits.stats")
 	t.eq(#stats.p.items, 4)
+	t.eq(stats.p.items[2], { label = "Next reset", value = "in 2 d 4 h", sub = "Wed 17:59 · Claude · Week" })
 	t.eq(stats.p.items[4].label, "OpenRouter")
 	t.eq(stats.p.items[4].value, "$9.60")
 	t.eq(find_key(out.main, "view").k, "col")
@@ -229,6 +240,99 @@ t.test("view: overview of the golden payload", function()
 	t.eq(refresh.p.actions, { click = "refresh" })
 	t.eq(refresh.p.keys, { "r" })
 	t.falsy(refresh.p.busy, "not busy")
+	t.eq(find_key(out.main, "trend"), nil, "no history: no trend chart")
+end)
+
+t.test("view: a bar's tick marks even pace and its caption where the pace leads", function()
+	local out = render(golden(), "overview")
+	local claude = find_key(out.main, "claude")
+	local week = find_key(claude, "w1")
+	local bar = find_key(week, "bar")
+	t.eq(bar.p.value, 0.11)
+	t.eq(bar.p.tone, "error")
+	t.eq(#bar.p.marks, 1)
+	-- 4 d 19 h 50 min of the week gone: even use leaves 31% by now.
+	t.truthy(math.abs(bar.p.marks[1].at - (1 - 417000 / 604800)) < 1e-9, "the tick at the time still to come")
+	t.eq(bar.p.marks[1].title, "Even pace: 31% left by now")
+	t.eq(find_key(week, "due").p.spans, {
+		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
+		{ t = " · ", s = "muted" },
+		{ t = "runs out in ~14 h", s = "warning" },
+	})
+	t.eq(find_key(find_key(claude, "w2"), "due").p.spans, {
+		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
+		{ t = " · ~99% left at reset", s = "muted" },
+	})
+	local credits = find_key(find_key(claude, "credits"), "bar")
+	t.eq(credits.p.marks[1].title, "Even pace: 24% left by now", "the credit cycle's tick")
+	t.eq(find_key(find_key(claude, "session"), "bar"), nil, "no session: no bar and no tick")
+end)
+
+t.test("view: the trend of each account's main window", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local h = history.empty()
+	t.truthy(history.record(h, payload, now), "the golden readings")
+	local out = render(payload, "overview", false, nil, h)
+	local claude = find_key(out.main, "claude")
+	local trend = find_key(claude, "trend")
+	t.eq(trend.k, "col")
+	t.eq(find_key(trend, "since").p.spans, { { t = "Week since Wed 17:59", s = "muted" } })
+	local chart = find_key(trend, "chart")
+	t.eq(chart.k, "chart")
+	t.eq(chart.p.role, "ai-limits.trend")
+	t.eq(chart.p.kind, "line")
+	t.eq(chart.p.min, 0)
+	t.eq(chart.p.max, 100)
+	t.eq(#chart.p.labels, history.SLOTS + 1)
+	local days = {}
+	for _, label in chart.p.labels do
+		if label ~= "" then
+			table.insert(days, label)
+		end
+	end
+	t.eq(days, { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" }, "a label where each day starts")
+	local left, even = chart.p.series[1], chart.p.series[2]
+	t.eq(left.label, "Left")
+	t.eq(left.token, "error", "the line takes the window's level")
+	t.eq(even.label, "Even pace")
+	t.eq(#left.values, history.SLOTS + 1)
+	t.eq(even.values[1].value, 100)
+	t.eq(even.values[history.SLOTS + 1].value, 0)
+	-- Now is 57.9 slots into the week: the one reading sits at point 59.
+	t.eq(left.values[59].value, 11)
+	t.eq(left.values[59].title, "Mon 13:59 · 11% left · even pace 31%")
+	t.eq(left.values[58].value, nil, "before the first reading")
+	t.eq(left.values[60].value, nil, "ahead of now")
+	t.eq(left.values[60].title, "Mon 15:59 · even pace 30%")
+	t.truthy(find_key(find_key(out.main, "codex"), "trend") ~= nil, "codex has its week")
+	t.eq(find_key(find_key(out.main, "claude-ent"), "trend"), nil, "no window, no trend")
+	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "an expired login has no reading")
+end)
+
+t.test("view: the OpenRouter balance over the last week", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local h = history.empty()
+	history.record(h, payload, now)
+	local card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend"), nil, "one reading: nothing spent yet")
+	local chart = find_key(find_key(card, "trend"), "chart")
+	t.eq(chart.p.kind, "area")
+	t.eq(chart.p.unit, "$")
+	t.eq(chart.p.last, "$9.60")
+	t.eq(#chart.p.series, history.SLOTS + 1)
+	t.eq(chart.p.series[history.SLOTS + 1], { value = 9.6, title = "Mon 13:49 · $9.60" })
+	t.eq(chart.p.series[history.SLOTS], { title = "Mon 11:49" }, "before the first reading")
+	t.eq(find_key(find_key(card, "trend"), "since").p.spans, { { t = "Last 7 days", s = "muted" } })
+
+	h.balances.openrouter = { { t = now - 2 * 86400, v = 12 }, { t = now, v = 9.6 } }
+	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 d · lasts ~8 d at this rate", s = "muted" } })
+	h.balances.openrouter = { { t = now - 7200, v = 12 }, { t = now, v = 9.6 } }
+	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 h", s = "muted" } }, "under a day: no projection")
+	t.eq(find_key(render(payload, "overview").main, "openrouter").c[2], nil, "no history: the figure alone")
 end)
 
 t.test("view: details lists every source with states and hints", function()
