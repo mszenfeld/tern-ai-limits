@@ -7,6 +7,7 @@ local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 local t = require("./support/t")
 local format = require("../lib/format")
+local history = require("../lib/history")
 local util = require("../lib/util")
 local view_module = require("../lib/view")
 local widgets = require("../lib/widgets")
@@ -142,6 +143,23 @@ local function find_key(tree: any, key: string): any
 	return nil
 end
 
+-- The node id Tern gives the node keyed `key`: its parents' keys joined by
+-- ".", under the region root `root`.
+local function id_of(tree: any, key: string, root: string?): string?
+	local here = root or "main"
+	for _, child in tree.c or {} do
+		local id = here .. "." .. tostring(child.p and child.p.key)
+		if child.p and child.p.key == key then
+			return id
+		end
+		local found = id_of(child, key, id)
+		if found then
+			return found
+		end
+	end
+	return nil
+end
+
 local function utc(ts: number): { [string]: any }
 	return os.date("!*t", ts) :: any
 end
@@ -154,8 +172,13 @@ local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
 
-local function render(payload: any, tab: string, refreshing: boolean?, openrouter: boolean?): any
-	return view.render(payload, { tab = tab }, fmt(payload), { refreshing = refreshing == true, openrouter = openrouter })
+local function render(payload: any, tab: string, refreshing: boolean?, openrouter: boolean?, h: any?): any
+	return view.render(
+		payload,
+		{ tab = tab },
+		fmt(payload),
+		{ refreshing = refreshing == true, openrouter = openrouter, history = h }
+	)
 end
 
 local function deep_copy(value: any): any
@@ -183,14 +206,17 @@ t.test("view: overview of the golden payload", function()
 		"Claude $142.00 · Codex $0.00",
 		"$9.60",
 		"Next reset",
-		"Wed 17:59",
-		"Claude · Week · in 2 d 4 h",
+		"in 2 d 4 h",
+		"Wed 17:59 · Claude · Week",
 		"5 accounts · 2 providers",
 		"no session",
 		"11% left",
-		"resets Wed 17:59",
+		"resets Wed 17:59 · in 2 d 4 h",
+		"runs out in ~14 h",
+		"~99% left at reset",
+		"runs out in ~3 d 20 h",
 		"≈ $142.00 of $200.00",
-		"expires Nov 10",
+		"expires Nov 10 · in 7 d 10 h",
 		"$0 left, further spend uses purchased credits",
 		"No usage windows reported for this login.",
 		"2 resets banked",
@@ -206,7 +232,9 @@ t.test("view: overview of the golden payload", function()
 	t.eq(tabs.p.active, "overview")
 	local stats = find_key(out.main, "stats")
 	t.eq(stats.k, "stats")
+	t.eq(stats.p.role, "ai-limits.stats")
 	t.eq(#stats.p.items, 4)
+	t.eq(stats.p.items[2], { label = "Next reset", value = "in 2 d 4 h", sub = "Wed 17:59 · Claude · Week" })
 	t.eq(stats.p.items[4].label, "OpenRouter")
 	t.eq(stats.p.items[4].value, "$9.60")
 	t.eq(find_key(out.main, "view").k, "col")
@@ -229,37 +257,228 @@ t.test("view: overview of the golden payload", function()
 	t.eq(refresh.p.actions, { click = "refresh" })
 	t.eq(refresh.p.keys, { "r" })
 	t.falsy(refresh.p.busy, "not busy")
+	t.eq(find_key(out.main, "trend"), nil, "no history: no trend chart")
 end)
 
-t.test("view: details lists every source with states and hints", function()
-	local out = render(golden(), "details")
+t.test("view: a bar's tick marks even pace and its caption where the pace leads", function()
+	local out = render(golden(), "overview")
+	local claude = find_key(out.main, "claude")
+	local week = find_key(claude, "w1")
+	local bar = find_key(week, "bar")
+	t.eq(bar.p.value, 0.11)
+	t.eq(bar.p.tone, "error")
+	t.eq(#bar.p.marks, 1)
+	-- 4 d 19 h 50 min of the week gone: even use leaves 31% by now.
+	t.truthy(math.abs(bar.p.marks[1].at - (1 - 417000 / 604800)) < 1e-9, "the tick at the time still to come")
+	t.eq(bar.p.marks[1].title, "Even pace: 31% left by now")
+	t.eq(find_key(week, "due").p.spans, {
+		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
+		{ t = " · ", s = "muted" },
+		{ t = "runs out in ~14 h", s = "warning" },
+	})
+	t.eq(find_key(find_key(claude, "w2"), "due").p.spans, {
+		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
+		{ t = " · ~99% left at reset", s = "muted" },
+	})
+	local credits = find_key(find_key(claude, "credits"), "bar")
+	t.eq(credits.p.marks[1].title, "Even pace: 24% left by now", "the credit cycle's tick")
+	t.eq(find_key(find_key(claude, "session"), "bar"), nil, "no session: no bar and no tick")
+end)
+
+t.test("view: the trend of each account's main window", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local h = history.empty()
+	t.truthy(history.record(h, payload, now), "the golden readings")
+	local out = render(payload, "overview", false, nil, h)
+	local claude = find_key(out.main, "claude")
+	local trend = find_key(claude, "trend")
+	t.eq(trend.k, "col")
+	t.eq(find_key(trend, "since").p.spans, { { t = "Week since Wed 17:59", s = "muted" } })
+	local chart = find_key(trend, "chart")
+	t.eq(chart.k, "chart")
+	t.eq(chart.p.role, "ai-limits.trend")
+	t.eq(chart.p.kind, "line")
+	t.eq(chart.p.min, 0)
+	t.eq(chart.p.max, 100)
+	t.eq(#chart.p.labels, history.SLOTS + 1)
+	local days = {}
+	for _, label in chart.p.labels do
+		if label ~= "" then
+			table.insert(days, label)
+		end
+	end
+	t.eq(days, { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" }, "a label where each day starts")
+	local left, even = chart.p.series[1], chart.p.series[2]
+	t.eq(left.label, "Left")
+	t.eq(left.token, "error", "the line takes the window's level")
+	t.eq(even.label, "Even pace")
+	t.eq(#left.values, history.SLOTS + 1)
+	t.eq(even.values[1].value, 100)
+	t.eq(even.values[history.SLOTS + 1].value, 0)
+	-- Now is 57.9 slots into the week: the one reading sits at point 59.
+	t.eq(left.values[59].value, 11)
+	t.eq(left.values[59].title, "Mon 13:59 · 11% left · even pace 31%")
+	t.eq(left.values[58].value, nil, "before the first reading")
+	t.eq(left.values[60].value, nil, "ahead of now")
+	t.eq(left.values[60].title, "Mon 15:59 · even pace 30%")
+	t.truthy(find_key(find_key(out.main, "codex"), "trend") ~= nil, "codex has its week")
+	t.eq(find_key(find_key(out.main, "claude-ent"), "trend"), nil, "no window, no trend")
+	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "an expired login has no reading")
+end)
+
+t.test("view: the OpenRouter balance over the last week", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local h = history.empty()
+	history.record(h, payload, now)
+	local card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend"), nil, "one reading: nothing spent yet")
+	local chart = find_key(find_key(card, "trend"), "chart")
+	t.eq(chart.p.kind, "area")
+	t.eq(chart.p.unit, "$")
+	t.eq(chart.p.last, "$9.60")
+	t.eq(#chart.p.series, history.SLOTS + 1)
+	t.eq(chart.p.series[history.SLOTS + 1], { value = 9.6, title = "Mon 13:49 · $9.60" })
+	t.eq(chart.p.series[history.SLOTS], { title = "Mon 11:49" }, "before the first reading")
+	t.eq(find_key(find_key(card, "trend"), "since").p.spans, { { t = "Last 7 days", s = "muted" } })
+
+	h.balances.openrouter = { { t = now - 2 * 86400, v = 12 }, { t = now, v = 9.6 } }
+	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 d · lasts ~8 d at this rate", s = "muted" } })
+	h.balances.openrouter = { { t = now - 7200, v = 12 }, { t = now, v = 9.6 } }
+	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 h", s = "muted" } }, "under a day: no projection")
+	t.eq(find_key(render(payload, "overview").main, "openrouter").c[2], nil, "no history: the figure alone")
+end)
+
+local INTERVALS = { windows = 300, costs = 1800, balance = 300 }
+
+local function details(payload: any, selected: string?): any
+	return view.render(
+		payload,
+		{ tab = "details", selected = selected },
+		fmt(payload),
+		{ refreshing = false, intervals = INTERVALS }
+	)
+end
+
+t.test("view: details lists every source in a table beside the selected one's card", function()
+	local payload = golden()
+	local out = details(payload)
 	local tbl = find_key(out.main, "sources")
 	t.eq(tbl.k, "table")
-	t.eq(#tbl.p.rows, 14, "6 accounts × 2, a balance and a config issue")
-	t.eq(tbl.p.rows[1].id, "claude:limits")
-	t.eq(tbl.p.rows[1].cells[1], { text = "Anthropic · Main — limits", icon = "provider-anthropic" })
-	t.eq(tbl.p.rows[1].cells[3].dot, "muted")
-	t.eq(tbl.p.rows[14].id, "config:intervals.costs")
-	for _, text in {
-		"Where each number comes from",
-		"token expired",
-		"HTTP 429",
-		'Store AI_LIMITS_WORK_ADMIN_KEY: run "AI Limits: Store API key…" in the palette.',
-		"Invalid account entry (vendor).",
-		"Plugin settings (config.json)",
-		"Settings — intervals.costs",
-		"Claude OAuth usage endpoint · login from macOS Keychain",
-		"ChatGPT backend wham/usage · login from auth.json",
-		"OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)",
-		"Response also had: seven_day_cobalt",
-	} do
-		t.truthy(contains(out.main, text), text)
-	end
+	t.eq(tbl.p.selectable, true)
+	t.eq(id_of(out.main, "sources"), view_module.SOURCES_ID, "the block's select handler matches the table's id")
+	t.eq(#tbl.p.rows, 13, "5 accounts × 2, an invalid account's one row, a balance and a config issue")
+	t.eq(tbl.p.rows[1], {
+		id = "claude:limits",
+		cells = {
+			item = { text = "Claude · Main · Limits", icon = "provider-anthropic" },
+			state = { text = "no session", dot = "muted" },
+			read = { { t = "0 s ago", s = "muted" } },
+			next = { { t = "in 5 min", s = "muted" } },
+		},
+	})
+	t.eq(tbl.p.rows[2].cells.next, { { t = "in 30 min", s = "muted" } }, "credits follow the costs interval")
+	t.eq(tbl.p.rows[11].id, "broken:limits")
+	t.eq(tbl.p.rows[11].cells.item, { text = "Invalid account · broken · Limits", icon = "warn" })
+	t.eq(tbl.p.rows[11].cells.next, { { t = "", s = "muted" } }, "an invalid account is never read")
+	t.eq(tbl.p.rows[12].cells.item, { text = "OpenRouter · Balance", icon = "provider:openrouter" })
+	t.eq(tbl.p.rows[13].id, "config:intervals.costs")
+	t.eq(tbl.p.rows[13].cells.state, { text = "error", dot = "error" })
 	t.eq(find_key(out.main, "tabs").p.active, "details")
+	t.truthy(contains(out.main, "Where each number comes from"), "the description")
+	t.truthy(contains(out.dock, "select"), "the legend names ↑ and ↓")
 	t.falsy(contains(out, "/Users/"), "no paths")
-	local hints = find_key(out.main, "hints")
-	t.eq(hints.k, "kv")
-	t.eq(hints.p.items[1], { "Anthropic · Main — limits", format.text.hint.no_session .. " Response also had: seven_day_cobalt" })
+
+	-- Nothing chosen yet: the first source that needs attention.
+	t.eq(tbl.p.selected, "claude-work:limits")
+	local card = find_key(out.main, "detail")
+	t.eq(card.k, "card")
+	t.eq(card.p.head, "Claude · Work · Limits")
+	t.eq(card.p.icon, "provider-anthropic")
+	t.eq(card.p["end"], (id_of(out.main, "detail") :: string) .. ".status", "the head's end names the badge")
+	t.eq(find_key(card, "status").p, { key = "status", text = "token expired", tone = "error" })
+	t.eq(find_key(card, "facts").p.items, {
+		{ "Reads", "Claude OAuth usage endpoint" },
+		{ "Read", { { t = "not yet", s = "muted" } } },
+		{ "Last try", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
+		{ "Checks", "every 5 min · next in 5 min" },
+	})
+	t.eq(find_key(card, "hint").p.spans, { { t = format.text.hint.token_expired.claude, s = "warning" } })
+	t.eq(find_key(card, "edit"), nil, "a source has no Edit settings")
+end)
+
+t.test("view: the card of each kind of source", function()
+	local payload = golden()
+	local credits = find_key(details(payload, "claude:credits").main, "detail")
+	t.eq(credits.p.head, "Claude · Main · API credits")
+	t.eq(find_key(credits, "facts").p.items, {
+		{
+			"Reads",
+			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · grant − spend since cycle start",
+		},
+		{ "Read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
+		{ "Checks", "every 30 min · next in 30 min" },
+		{ "Billing cycle", "Oct 10 – Nov 10" },
+		{ "Spent", { { t = "$58.00", s = "mono" }, { t = " of $200.00", s = "muted" } } },
+		{ "Costs up to", { { t = "10:00", s = "mono" }, { t = " · 3 h ago", s = "muted" } } },
+	})
+	t.eq(find_key(credits, "hint"), nil, "a working source has no hint")
+
+	local limits = find_key(details(payload, "claude:limits").main, "detail")
+	t.eq(find_key(limits, "facts").p.items[4], { "Plan", "Max 20x" })
+	t.eq(
+		find_key(limits, "hint").p.spans,
+		{ { t = format.text.hint.no_session .. " Response also had: seven_day_cobalt", s = "muted" } },
+		"a hint that needs nothing stays muted"
+	)
+
+	local limited = find_key(details(payload, "claude-alt:limits").main, "detail")
+	t.eq(find_key(limited, "facts").p.items[5], { "HTTP status", { { t = "429", s = "mono" } } })
+
+	local setting = find_key(details(payload, "config:intervals.costs").main, "detail")
+	t.eq(find_key(setting, "facts").p.items, { { "Reads", "Plugin settings (config.json)" } })
+	t.eq(find_key(setting, "edit").p.actions, { click = "settings" })
+	t.truthy(contains(setting, "Invalid setting value (intervals.costs); the default is used."), "its hint")
+
+	payload.accounts[4].limits.reason = "keychain-denied"
+	payload.accounts[1].limits.attempted_at = "2026-11-02T13:47:00Z"
+	local out = details(payload, "claude-alt:limits")
+	t.eq(find_key(out.main, "sources").p.rows[1].cells.next, { { t = "in 3 min", s = "muted" } })
+	t.eq(find_key(out.main, "sources").p.rows[7].cells.next, { { t = "paused", s = "muted" } })
+	t.eq(
+		find_key(find_key(out.main, "detail"), "facts").p.items[4],
+		{ "Checks", { { t = "paused until you press Refresh", s = "warning" } } }
+	)
+	payload.accounts[1].limits.attempted_at = "2026-11-02T13:44:30Z"
+	t.eq(
+		find_key(details(payload).main, "sources").p.rows[1].cells.next,
+		{ { t = "within a minute", s = "muted" } },
+		"overdue: the next tick reads it"
+	)
+end)
+
+t.test("view: the Details selection the block's keys move through", function()
+	local payload = golden()
+	local ids, selected = view_module.source_ids(payload, nil, nil)
+	t.eq(#ids, 13)
+	t.eq(ids[1], "claude:limits")
+	t.eq(ids[13], "config:intervals.costs")
+	t.eq(selected, "claude-work:limits", "nothing chosen: the first that needs attention")
+	t.eq(select(2, view_module.source_ids(payload, nil, "codex:limits")), "codex:limits")
+	t.eq(select(2, view_module.source_ids(payload, nil, "gone")), "claude-work:limits", "a source no longer listed")
+	t.eq(find_key(details(payload, "gone").main, "sources").p.selected, "claude-work:limits")
+
+	payload.accounts = { payload.accounts[1] }
+	payload.config_issues = {}
+	t.eq(select(2, view_module.source_ids(payload, false, nil)), "claude:limits", "nothing needs attention: the first")
+	payload.accounts, payload.balances = {}, {}
+	local ids_none, none = view_module.source_ids(payload, false, nil)
+	t.eq(ids_none, {})
+	t.eq(none, nil)
+	t.eq(find_key(details(payload).main, "detail").p.head, "No source selected")
 end)
 
 t.test("view: loading, empty and settings states", function()
@@ -290,13 +509,13 @@ t.test("view: loading, empty and settings states", function()
 	t.eq(bad.p.title, "Settings need attention")
 	t.eq(bad.p.text, format.text.hint.config_invalid_json)
 
-	local details = render(empty, "details")
-	t.eq(find_key(details.main, "view").k, "col", "details always renders")
-	t.truthy(contains(details.main, "Settings — config.json"), "config row")
+	local settings = render(empty, "details")
+	t.eq(find_key(settings.main, "view").k, "row", "details always renders")
+	t.truthy(contains(settings.main, "Settings · config.json"), "config row")
 
 	empty.config_issues = { { field = "kv.json", reason = "storage-error" } }
 	local storage = render(empty, "details")
-	t.truthy(contains(storage.main, "Storage — kv.json"), "storage row")
+	t.truthy(contains(storage.main, "Storage · kv.json"), "storage row")
 	t.truthy(contains(storage.main, "Plugin storage (kv.json)"), "storage source")
 	t.truthy(contains(storage.main, format.text.hint.storage_error), "storage hint")
 end)
@@ -316,23 +535,6 @@ t.test("view: duplicate ids, a zero grant and odd values render", function()
 	t.truthy(contains(credits, "≈ $142.00 of $0.00"), "amounts still shown")
 	render(payload, "details")
 end)
-
--- The node id Tern gives the node keyed `key`: its parents' keys joined by
--- ".", under the region root `root`.
-local function id_of(tree: any, key: string, root: string?): string?
-	local here = root or "main"
-	for _, child in tree.c or {} do
-		local id = here .. "." .. tostring(child.p and child.p.key)
-		if child.p and child.p.key == key then
-			return id
-		end
-		local found = id_of(child, key, id)
-		if found then
-			return found
-		end
-	end
-	return nil
-end
 
 -- Each grid row as its card keys, a pair in brackets: "[a b] [c d]".
 local function grid_rows(out: any): { string }
@@ -422,15 +624,14 @@ t.test("view: OpenRouter shows before its key is stored, unless turned off", fun
 	t.truthy(contains(card, format.text.hint.openrouter_key_missing), "the card says how to store the key")
 	local tabs = find_key(out.main, "tabs")
 	t.eq(tabs.p.items[2].label[2].t, "5", "a key not stored yet needs no attention")
-	local details = render(payload, "details")
-	local rows = find_key(details.main, "sources").p.rows
-	t.eq(rows[13].id, "openrouter")
-	t.eq(rows[13].cells[3].text, "not configured")
+	local rows = find_key(render(payload, "details").main, "sources").p.rows
+	t.eq(rows[12].id, "openrouter")
+	t.eq(rows[12].cells.state.text, "not configured")
 
 	local off = render(payload, "overview", false, false)
 	t.eq(find_key(off.main, "openrouter"), nil, "openrouter = false hides the card")
 	t.eq(#find_key(off.main, "stats").p.items, 3, "and the tile")
-	t.eq(#find_key(render(payload, "details", false, false).main, "sources").p.rows, 13, "and the Details row")
+	t.eq(#find_key(render(payload, "details", false, false).main, "sources").p.rows, 12, "and the Details row")
 end)
 
 t.test("widgets: ring view of each golden account", function()

@@ -139,7 +139,7 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 	local since = f.since(payload.updated_at)
 	local updated = if payload.refreshing == true
 		then T.widget.refreshing
-		elseif since ~= nil then T.widget.ago(since)
+		elseif since ~= nil then T.ago(since)
 		else T.widget.not_read
 	table.insert(rows, {
 		id = "refresh",

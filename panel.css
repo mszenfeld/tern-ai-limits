@@ -34,6 +34,44 @@
 	max-width: max(calc(50% - 5px), calc((690px - 100%) * 10000));
 }
 
+/* The stats strip as a panel, as Pantheon's Usage overview: a hairline box
+   holding the tiles in even columns, each after its own hairline. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-stats[data-role='ai-limits.stats'] {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+	row-gap: 12px;
+	margin: 0;
+	padding: 14px 0;
+	clip-path: none;
+	border: 1px solid var(--l2);
+	border-radius: 10px;
+	background: var(--l1);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] > .sf-stat {
+	min-width: 0;
+	max-width: none;
+	padding: 0 16px;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] > .sf-stat:first-child {
+	border-left: none;
+}
+
+/* A value wider than its column ends in an ellipsis rather than running
+   into the next tile. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] .sf-stat-value {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* A trend chart between the `sm` plot (60px), too flat to tell its line
+   from even pace, and the `md` one (112px), too tall for a card. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.trend'] {
+	--ph: 92px;
+}
+
 /* A gauge's reset or expiry time, under its bar: a step below the label and
    the value, with figures that keep their width. */
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.due'] {

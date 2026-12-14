@@ -7,6 +7,7 @@ local config = require("./lib/config")
 local deps_module = require("./lib/deps")
 local engine_module = require("./lib/engine")
 local format = require("./lib/format")
+local history_module = require("./lib/history")
 local types = require("./lib/types")
 local view_module = require("./lib/view")
 local view = view_module.new(tern.ui)
@@ -45,9 +46,27 @@ local store: types.Store = {
 
 local engine = engine_module.Engine.new(deps, store)
 
+-- The readings the trend charts draw, kept in tern.kv beside the cache and
+-- checked on the way in; a failure logs a fixed line and starts empty.
+local history = history_module.empty()
+do
+	local ok, value = pcall(tern.kv.get, "history")
+	if not ok then
+		tern.log.warn("ai-limits: history not read")
+	elseif value ~= nil then
+		history = history_module.safe(value)
+	end
+end
+
+local function record_history()
+	if history_module.record(history, engine.payload, deps.now()) and not pcall(tern.kv.set, "history", history) then
+		tern.log.warn("ai-limits: history not saved")
+	end
+end
+
 -- Open panels by pane id. A block has no close hook, so a panel whose pane
 -- is no longer listed is dropped on the next change.
-type Panel = { cx: BlockCx, tab: string }
+type Panel = { cx: BlockCx, tab: string, selected: string? }
 local panels: { [number]: Panel } = {}
 
 local function render_panels()
@@ -73,6 +92,7 @@ end
 
 engine:on_change(function()
 	widgets.sync(engine, deps)
+	record_history()
 	pcall(tern.chrome.refresh)
 	render_panels()
 end)
@@ -109,6 +129,15 @@ local function step_tab(panel: Panel, step: number)
 	panel.tab = TABS[(at - 1 + step) % #TABS + 1]
 end
 
+-- Moves the Details selection one row up or down, stopping at either end.
+local function step_source(panel: Panel, step: number)
+	local ids, current = view_module.source_ids(engine.payload, engine.settings.openrouter, panel.selected)
+	local at = if current ~= nil then table.find(ids, current) else nil
+	if at ~= nil then
+		panel.selected = ids[math.clamp(at + step, 1, #ids)]
+	end
+end
+
 local function edit_settings(cx: BlockCx)
 	if config.ensure(deps, DATA) ~= nil then
 		cx:toast("error", "Could not create config.json", "AI Limits could not write its data folder.")
@@ -120,7 +149,8 @@ local panel_block: BlockDef<Panel> = {
 	font = "sans",
 	init = function(cx, _args, saved)
 		local tab = if type(saved) == "table" and saved.tab == "details" then "details" else "overview"
-		local panel: Panel = { cx = cx, tab = tab }
+		local selected = if type(saved) == "table" and type(saved.selected) == "string" then saved.selected else nil
+		local panel: Panel = { cx = cx, tab = tab, selected = selected }
 		panels[cx.pane] = panel
 		return panel
 	end,
@@ -128,7 +158,12 @@ local panel_block: BlockDef<Panel> = {
 		return format.text.title
 	end,
 	view = function(panel, _cx)
-		local opts = { refreshing = engine.refreshing, openrouter = engine.settings.openrouter }
+		local opts = {
+			refreshing = engine.refreshing,
+			openrouter = engine.settings.openrouter,
+			history = history,
+			intervals = engine.settings.intervals,
+		}
 		return view.render(engine.payload, panel, format.new(deps.now(), deps.localtime), opts)
 	end,
 	key = function(panel, key, cx)
@@ -148,13 +183,20 @@ local panel_block: BlockDef<Panel> = {
 			refresh("force")
 			return true
 		end
+		if panel.tab == "details" and (key.name == "up" or key.name == "down") then
+			step_source(panel, if key.name == "up" then -1 else 1)
+			return true
+		end
 		return false
 	end,
 	event = function(panel, ev, cx)
 		if ev.ev == "select" and ev.id == view_module.TABS_ID then
-			if table.find(TABS, ev.item) then
-				panel.tab = ev.item
+			local item = ev.item
+			if item ~= nil and table.find(TABS, item) then
+				panel.tab = item
 			end
+		elseif ev.ev == "select" and ev.id == view_module.SOURCES_ID then
+			panel.selected = ev.item
 		elseif ev.ev == "action" and ev.act == "refresh" then
 			refresh("force")
 		elseif ev.ev == "action" and ev.act == "settings" then
@@ -162,7 +204,7 @@ local panel_block: BlockDef<Panel> = {
 		end
 	end,
 	save = function(panel)
-		return { tab = panel.tab }
+		return { tab = panel.tab, selected = panel.selected }
 	end,
 }
 

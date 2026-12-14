@@ -1,5 +1,5 @@
 --!strict
--- AI Limits, window half: palette commands. ⇧⌘U toggles the panel as a
+-- AI Limits, window half: palette commands. ⌥⇧⌘U toggles the panel as a
 -- glimpse; the others edit config.json, store an API key in the Keychain and
 -- put the widgets in the widget bar.
 
@@ -10,6 +10,10 @@ local types = require("./lib/types")
 local PANEL = "ai-limits.panel"
 local DATA = tern.plugin.data
 local KEY_NAME = "^[A-Z][A-Z0-9_]+$"
+-- The toggle's default chord. Tern leaves out a plugin chord its own keymap
+-- binds: since 0.9.54 ⇧⌘U is Peek next waiting and Ctrl+Alt+Shift+U Reopen
+-- closed tab, so these are chords Tern leaves free.
+local TOGGLE_KEYS = { if tern.runtime.os == "macos" then "cmd+alt+shift+u" else "ctrl+alt+shift+m" }
 
 -- Panels this window opened, by pane id; a glimpse may report no tab, so
 -- these are the only tabless panels the toggle closes.
@@ -75,7 +79,7 @@ tern.command({
 	id = "toggle",
 	title = "AI Limits: Show limits",
 	icon = "gauge",
-	keys = { if tern.runtime.os == "macos" then "cmd+shift+u" else "ctrl+alt+shift+u" },
+	keys = TOGGLE_KEYS,
 	run = toggle,
 })
 
