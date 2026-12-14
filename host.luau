@@ -16,7 +16,7 @@ local widgets = require("./lib/widgets")
 local deps = deps_module.real()
 local DATA = tern.plugin.data
 local TICK_MS = 60000
-local TABS = { "overview", "details" }
+local TABS = view_module.TABS
 
 -- The engine's persistence in tern.kv, whitelisted on the way in and out.
 -- Failures log a fixed line and return a fixed code, never exception text.
@@ -66,7 +66,7 @@ end
 
 -- Open panels by pane id. A block has no close hook, so a panel whose pane
 -- is no longer listed is dropped on the next change.
-type Panel = { cx: BlockCx, tab: string, selected: string? }
+type Panel = view_module.PanelState & { cx: BlockCx }
 local panels: { [number]: Panel } = {}
 
 local function render_panels()
@@ -80,6 +80,9 @@ local function render_panels()
 	local gone: { number } = {}
 	for pane, panel in panels do
 		if not ok or live[pane] then
+			if panel.preview then
+				panel.preview = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card, 0) == panel.card
+			end
 			panel.cx:render()
 		else
 			table.insert(gone, pane)
@@ -138,6 +141,19 @@ local function step_source(panel: Panel, step: number)
 	end
 end
 
+local function reveal_card(panel: Panel, cx: BlockCx)
+	if panel.preview then
+		cx:frame({ { "reveal", "main.page", "start" } })
+	elseif panel.card ~= nil then
+		cx:frame({ { "reveal", view_module.card_node_id(panel.card), "nearest" } })
+	end
+end
+
+local function back_to_overview(panel: Panel, cx: BlockCx)
+	panel.preview = false
+	reveal_card(panel, cx)
+end
+
 local function edit_settings(cx: BlockCx)
 	if config.ensure(deps, DATA) ~= nil then
 		cx:toast("error", "Could not create config.json", "AI Limits could not write its data folder.")
@@ -148,7 +164,8 @@ end
 local panel_block: BlockDef<Panel> = {
 	font = "sans",
 	init = function(cx, _args, saved)
-		local tab = if type(saved) == "table" and saved.tab == "details" then "details" else "overview"
+		local saved_tab = if type(saved) == "table" then saved.tab else nil
+		local tab = if type(saved_tab) == "string" and table.find(TABS, saved_tab) then saved_tab else "overview"
 		local selected = if type(saved) == "table" and type(saved.selected) == "string" then saved.selected else nil
 		local panel: Panel = { cx = cx, tab = tab, selected = selected }
 		panels[cx.pane] = panel
@@ -170,18 +187,43 @@ local panel_block: BlockDef<Panel> = {
 		if key.ctrl or key.alt or key.meta then
 			return false
 		end
+		if key.name == "escape" and panel.preview then
+			back_to_overview(panel, cx)
+			return true
+		end
 		if key.name == "escape" or key.text == "q" then
 			panels[cx.pane] = nil
 			cx:exit(0)
 			return false
 		end
-		if key.name == "tab" or key.name == "[" or key.name == "]" then
+		if not panel.preview and (key.name == "tab" or key.name == "[" or key.name == "]") then
 			step_tab(panel, if key.shift or key.name == "[" then -1 else 1)
 			return true
 		end
 		if key.name == "r" and not key.shift then
 			refresh("force")
 			return true
+		end
+		if panel.tab == "overview" and not key.shift then
+			if not panel.preview and key.name == "p" then
+				panel.show_reset_details = not panel.show_reset_details
+				return true
+			end
+			local step = if key.name == "left" or key.name == "up" then -1
+				elseif key.name == "right" or key.name == "down" then 1
+				elseif key.name == "enter" and not panel.preview then 0
+				else nil
+			if step ~= nil and (engine.payload.updated_at ~= nil or not engine.refreshing) then
+				local target = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card, step)
+				if target ~= nil and (target ~= panel.card or step == 0) then
+					panel.card = target
+					if step == 0 then
+						panel.preview = true
+					end
+					reveal_card(panel, cx)
+					return true
+				end
+			end
 		end
 		if panel.tab == "details" and (key.name == "up" or key.name == "down") then
 			step_source(panel, if key.name == "up" then -1 else 1)
@@ -197,6 +239,8 @@ local panel_block: BlockDef<Panel> = {
 			end
 		elseif ev.ev == "select" and ev.id == view_module.SOURCES_ID then
 			panel.selected = ev.item
+		elseif ev.ev == "action" and ev.act == "back" then
+			back_to_overview(panel, cx)
 		elseif ev.ev == "action" and ev.act == "refresh" then
 			refresh("force")
 		elseif ev.ev == "action" and ev.act == "settings" then

@@ -1,47 +1,80 @@
-/* AI Limits panel (lib/view.luau). Tern installs this sheet in every window,
-   so every rule starts at the panel's own regions.
+/* Size only the temporary glimpse. Leave the underlying tab visible around
+   it, but let the panel use more height before its body needs to scroll. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel']) {
+	inset: 0 !important;
+	width: min(1120px, calc(100% - 24px)) !important;
+	height: min(var(--ai-limits-glimpse-height, 760px), calc(100% - 16px)) !important;
+	margin: auto;
+}
 
-   The page and the key legend sit in one centered column at most 1400px
-   wide. The cards come in rows of at most four (wrapping `row` nodes): each
-   card starts from 340px and grows, so a row breaks where the panel's own
-   width runs out, whatever the window's size. A row of four holds two pairs
-   that start from 690px (two cards and the gap), so it breaks into 2 x 2
-   before it falls to one column. */
+/* Keep the popup the same size when a card from a taller Overview opens. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall'])) {
+	--ai-limits-glimpse-height: 1000px;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.preview'] .sf-chart {
+	--ph: clamp(168px, calc(min(var(--ai-limits-glimpse-height, 760px), 100vh) * 0.42), 420px);
+}
+
+/* The two plot rows share the extra viewport height. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] > .sf-card:nth-child(3)) {
+	--ai-limits-page-gap: 4px;
+	--ai-limits-card-inner-gap: 3px;
+	--ai-limits-gauge-gap: 2px;
+	--ai-limits-plot-height: clamp(76px, calc(76px + (100vh - 1000px) / 2), 104px);
+	--ai-limits-reset-caption: none;
+}
+
+/* The dock already shows Esc. Use the extra line for the cards. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview'])) > .tn-gl-foot {
+	display: none;
+}
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'],
 .sf-dock[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'] {
 	width: 100%;
-	max-width: 1400px;
+	max-width: 1120px;
 	margin-left: auto;
 	margin-right: auto;
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.row'], [data-role='ai-limits.pair']) > .sf-card {
-	flex: 1 1 340px;
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'] {
+	gap: var(--ai-limits-page-gap, 10px);
+}
+
+/* A track takes at least half the grid after the gutter, so there can never
+   be more than two. If two 340px cards don't fit, each takes a full row. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] {
+	--ai-limits-card-gap: 10px;
+	--sf-inner-gap: var(--ai-limits-card-inner-gap, 8px);
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, max(340px, calc((100% - var(--ai-limits-card-gap)) / 2))), 1fr));
+	gap: var(--ai-limits-card-gap);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] > .sf-card {
 	min-width: 0;
 }
 
-/* A pair grows twice as fast as a card, so beside a single card its two
-   cards stay as wide as that one. */
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.pair'] {
-	flex: 2 1 690px;
+/* The sources table and detail card can each take a full line, without a
+   minimum width that would overflow a narrow panel. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.details'] > * {
+	flex: 1 1 320px;
 	min-width: 0;
 }
 
-/* In a row of three, the card that wraps alone takes half the row, not all
-   of it; below two columns (690px) it takes the whole row again. */
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.row'][data-mark='3'] > .sf-card:last-child {
-	max-width: max(calc(50% - 5px), calc((690px - 100%) * 10000));
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.details'] > .sf-col {
+	flex-grow: 2;
 }
 
-/* The stats strip as a panel, as Pantheon's Usage overview: a hairline box
-   holding the tiles in even columns, each after its own hairline. */
+/* One compact summary line when there is room. Each tile's tooltip keeps
+   the source, timing or breakdown behind its headline number. */
 .sf-main[data-surface='plugin.ai-limits.panel'] .sf-stats[data-role='ai-limits.stats'] {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-	row-gap: 12px;
+	grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+	row-gap: 6px;
 	margin: 0;
-	padding: 14px 0;
+	padding: 5px 0;
 	clip-path: none;
 	border: 1px solid var(--l2);
 	border-radius: 10px;
@@ -49,35 +82,78 @@
 }
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] > .sf-stat {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	column-gap: 6px;
 	min-width: 0;
 	max-width: none;
-	padding: 0 16px;
+	padding: 0 10px;
 }
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] > .sf-stat:first-child {
 	border-left: none;
 }
 
+/* On small windows use two summary columns instead of three and a lone
+   fourth tile. Below two tile minimums, let them form a single column. */
+@media (max-width: 700px) {
+	.sf-main[data-surface='plugin.ai-limits.panel'] .sf-stats[data-role='ai-limits.stats'] {
+		grid-template-columns: repeat(auto-fit, minmax(max(50%, min(130px, 100%)), 1fr));
+	}
+
+	.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] > .sf-stat {
+		border-left: none;
+	}
+}
+
 /* A value wider than its column ends in an ellipsis rather than running
    into the next tile. */
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.stats'] .sf-stat-value {
+	min-width: 0;
+	font-size: 15px;
+	line-height: 20px;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
 }
 
-/* A trend chart between the `sm` plot (60px), too flat to tell its line
-   from even pace, and the `md` one (112px), too tall for a card. */
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.trend'] {
-	--ph: 92px;
-}
-
-/* A gauge's reset or expiry time, under its bar: a step below the label and
-   the value, with figures that keep their width. */
+/* Secondary timing facts use tabular figures so countdown digits stay put. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.reset'] .sf-text,
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.due'] {
 	font-size: 12px;
 	line-height: 16px;
 	font-variant-numeric: tabular-nums;
+}
+
+/* On short screens keep the reset values and credits in view. The reset
+   captions move to tooltips, and the dock already labels Esc. */
+@media (max-height: 820px) {
+	.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel']) > .tn-gl-foot {
+		display: none;
+	}
+
+	.sf-main[data-surface='plugin.ai-limits.panel'] {
+		--ai-limits-page-gap: 6px;
+		--ai-limits-card-inner-gap: 4px;
+		--ai-limits-gauge-gap: 2px;
+		--ai-limits-plot-height: 76px;
+		--ai-limits-reset-caption: none;
+	}
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.gauge'] {
+	gap: var(--ai-limits-gauge-gap, 4px);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] .sf-chart {
+	--ph: var(--ai-limits-plot-height, 112px);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.reset-caption'] {
+	display: var(--ai-limits-reset-caption, block);
 }
 
 /* The OpenRouter balance is its card's one figure: drawn as a stat tile's

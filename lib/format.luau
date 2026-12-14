@@ -21,6 +21,7 @@ export type F = {
 	number: (value: any) -> string,
 	currency: (value: any, code: any) -> string,
 	reset: (iso: any) -> string?,
+	reset_date: (t: number) -> string,
 	cycle: (iso: any) -> string?,
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
@@ -102,6 +103,7 @@ M.text = {
 	},
 	no_session = "no session",
 	resets = resets,
+	reset = { at = "Reset at", countdown = "Time to reset", details = "Reset details" },
 	pct_left = function(pct: number): string
 		return tostring(math.round(pct)) .. "% left"
 	end,
@@ -285,7 +287,7 @@ M.text = {
 	unlimited = "unlimited",
 	pace = {
 		runs_out = function(within: string): string
-			return "runs out in ~" .. within
+			return "Runs out in ~" .. within
 		end,
 		at_reset = function(pct: number): string
 			return "~" .. tostring(pct) .. "% left at reset"
@@ -611,6 +613,19 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return (WEEKDAYS[lt.wday] or "?") .. " " .. clock
 	end
 
+	-- Always show the local date, including for a reset later today.
+	local function reset_date(t: number): string
+		local lt = localtime(t)
+		return string.format(
+			"%s, %s %d · %02d:%02d",
+			WEEKDAYS[lt.wday] or "?",
+			MONTHS[lt.month] or "?",
+			lt.day,
+			lt.hour,
+			lt.min
+		)
+	end
+
 	-- "Nov 10", in local time.
 	local function cycle(iso: any): string?
 		local t = parse(iso)
@@ -672,6 +687,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		number = M.number,
 		currency = M.currency,
 		reset = reset,
+		reset_date = reset_date,
 		cycle = cycle,
 		ago = M.ago,
 		since = since,

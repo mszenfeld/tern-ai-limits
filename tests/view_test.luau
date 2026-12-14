@@ -211,10 +211,10 @@ t.test("view: overview of the golden payload", function()
 		"5 accounts · 2 providers",
 		"no session",
 		"11% left",
-		"resets Wed 17:59 · in 2 d 4 h",
-		"runs out in ~14 h",
+		"Wed, Nov 4 · 17:59",
+		"Runs out in ~14 h",
 		"~99% left at reset",
-		"runs out in ~3 d 20 h",
+		"Runs out in ~3 d 20 h",
 		"≈ $142.00 of $200.00",
 		"expires Nov 10 · in 7 d 10 h",
 		"$0 left, further spend uses purchased credits",
@@ -234,7 +234,7 @@ t.test("view: overview of the golden payload", function()
 	t.eq(stats.k, "stats")
 	t.eq(stats.p.role, "ai-limits.stats")
 	t.eq(#stats.p.items, 4)
-	t.eq(stats.p.items[2], { label = "Next reset", value = "in 2 d 4 h", sub = "Wed 17:59 · Claude · Week" })
+	t.eq(stats.p.items[2], { label = "Next reset", value = "in 2 d 4 h", title = "Wed 17:59 · Claude · Week" })
 	t.eq(stats.p.items[4].label, "OpenRouter")
 	t.eq(stats.p.items[4].value, "$9.60")
 	t.eq(find_key(out.main, "view").k, "col")
@@ -252,15 +252,15 @@ t.test("view: overview of the golden payload", function()
 	t.truthy(contains(balance, "$9.60"), "the amount")
 	t.falsy(contains(find_key(out.main, "claude-ent"), "API credits"), "credits that are not configured stay off the card")
 	t.falsy(contains(out.main, "Response also had"), "response extras are a Details hint")
+	t.eq(#tabs.p.items, 2, "the charts and limits share Overview")
 	t.eq(tabs.p.items[2].label, { { t = "Details " }, { t = "5", s = "warning" } }, "attention count")
 	local refresh = find_key(out.main, "refresh")
 	t.eq(refresh.p.actions, { click = "refresh" })
 	t.eq(refresh.p.keys, { "r" })
 	t.falsy(refresh.p.busy, "not busy")
-	t.eq(find_key(out.main, "trend"), nil, "no history: no trend chart")
 end)
 
-t.test("view: a bar's tick marks even pace and its caption where the pace leads", function()
+t.test("view: meters mark even pace and show reset facts and warnings without unfolding", function()
 	local out = render(golden(), "overview")
 	local claude = find_key(out.main, "claude")
 	local week = find_key(claude, "w1")
@@ -271,18 +271,48 @@ t.test("view: a bar's tick marks even pace and its caption where the pace leads"
 	-- 4 d 19 h 50 min of the week gone: even use leaves 31% by now.
 	t.truthy(math.abs(bar.p.marks[1].at - (1 - 417000 / 604800)) < 1e-9, "the tick at the time still to come")
 	t.eq(bar.p.marks[1].title, "Even pace: 31% left by now")
-	t.eq(find_key(week, "due").p.spans, {
-		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
-		{ t = " · ", s = "muted" },
-		{ t = "runs out in ~14 h", s = "warning" },
-	})
-	t.eq(find_key(find_key(claude, "w2"), "due").p.spans, {
-		{ t = "resets Wed 17:59 · in 2 d 4 h", s = "muted" },
-		{ t = " · ~99% left at reset", s = "muted" },
-	})
+	local at = find_key(week, "reset-at")
+	t.truthy(contains(at, "Reset at") and contains(at, "Wed, Nov 4 · 17:59"))
+	local countdown = find_key(week, "countdown")
+	t.truthy(contains(countdown, "Time to reset") and contains(countdown, "in 2 d 4 h"))
+	local warning = find_key(week, "runout")
+	t.eq(warning.k, "badge")
+	t.eq(warning.p.tone, "warning")
+	t.eq(warning.p.text, "Runs out in ~14 h")
+
+	local fable = find_key(claude, "w2")
+	t.truthy(contains(find_key(fable, "reset-at"), "Wed, Nov 4 · 17:59"))
+	t.falsy(contains(fable, "left at reset"), "the regular forecast is not in the window row")
+	t.eq(find_key(fable, "runout"), nil, "a window on pace does not get a warning")
+	local details = find_key(claude, "reset-details")
+	t.eq(details.p.collapsed, true)
+	t.eq(find_key(details, "forecast").p.items, { { "Week · Fable", "~99% left at reset" } })
+	t.eq(find_key(find_key(out.main, "codex"), "reset-details"), nil, "warnings alone don't add a section")
+
+	local payload = golden()
+	local expanded = view.render(payload, { tab = "overview", show_reset_details = true }, fmt(payload), { refreshing = false })
+	t.eq(find_key(find_key(expanded.main, "claude"), "reset-details").p.collapsed, false)
+
 	local credits = find_key(find_key(claude, "credits"), "bar")
 	t.eq(credits.p.marks[1].title, "Even pace: 24% left by now", "the credit cycle's tick")
-	t.eq(find_key(find_key(claude, "session"), "bar"), nil, "no session: no bar and no tick")
+	local session = find_key(claude, "session")
+	t.eq(find_key(session, "bar"), nil, "no session: no bar and no tick")
+	t.eq(find_key(session, "reset"), nil, "no session: no reset facts")
+end)
+
+t.test("view: a same-day reset stays dated even when there is no pace estimate", function()
+	local payload = golden()
+	local windows = payload.accounts[1].limits.windows
+	windows[1].reset_at = "2026-11-02T18:59:00Z"
+	windows[1].used_pct = nil
+	windows[2].reset_at = "invalid"
+	local claude = find_key(render(payload, "overview").main, "claude")
+	local week = find_key(claude, "w1")
+	t.truthy(contains(find_key(week, "reset-at"), "Mon, Nov 2 · 18:59"))
+	t.truthy(contains(find_key(week, "countdown"), "in 5 h 10 min"))
+	t.eq(find_key(week, "runout"), nil)
+	t.eq(find_key(find_key(claude, "w2"), "reset"), nil, "an invalid time does not render a countdown")
+	t.eq(find_key(claude, "reset-details"), nil, "no forecasts: no disclosure")
 end)
 
 t.test("view: the trend of each account's main window", function()
@@ -292,12 +322,15 @@ t.test("view: the trend of each account's main window", function()
 	t.truthy(history.record(h, payload, now), "the golden readings")
 	local out = render(payload, "overview", false, nil, h)
 	local claude = find_key(out.main, "claude")
+	t.truthy(contains(claude, "11% left"), "the same card still shows its limit")
+	t.truthy(contains(claude, "Wed, Nov 4 · 17:59"), "the same card still shows its reset")
 	local trend = find_key(claude, "trend")
+	local reset_index = table.find(claude.c, find_key(claude, "reset-details"))
+	t.truthy(reset_index ~= nil and claude.c[reset_index + 1] == trend, "the trend follows Reset details")
 	t.eq(trend.k, "col")
 	t.eq(find_key(trend, "since").p.spans, { { t = "Week since Wed 17:59", s = "muted" } })
 	local chart = find_key(trend, "chart")
 	t.eq(chart.k, "chart")
-	t.eq(chart.p.role, "ai-limits.trend")
 	t.eq(chart.p.kind, "line")
 	t.eq(chart.p.min, 0)
 	t.eq(chart.p.max, 100)
@@ -325,6 +358,8 @@ t.test("view: the trend of each account's main window", function()
 	t.truthy(find_key(find_key(out.main, "codex"), "trend") ~= nil, "codex has its week")
 	t.eq(find_key(find_key(out.main, "claude-ent"), "trend"), nil, "no window, no trend")
 	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "an expired login has no reading")
+	local no_history = find_key(render(payload, "overview").main, "claude")
+	t.eq(find_key(no_history, "trend"), nil, "no plot before the first reading")
 end)
 
 t.test("view: the OpenRouter balance over the last week", function()
@@ -345,7 +380,11 @@ t.test("view: the OpenRouter balance over the last week", function()
 
 	h.balances.openrouter = { { t = now - 2 * 86400, v = 12 }, { t = now, v = 9.6 } }
 	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
-	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 d · lasts ~8 d at this rate", s = "muted" } })
+	local spend = find_key(card, "spend")
+	t.eq(spend.p.spans, { { t = "$2.40 spent in 2 d · lasts ~8 d at this rate", s = "muted" } })
+	local spend_index = table.find(card.c, spend)
+	local balance_plot = find_key(card, "trend")
+	t.truthy(balance_plot ~= nil and spend_index ~= nil and card.c[spend_index + 1] == balance_plot, "the balance chart follows the spend")
 	h.balances.openrouter = { { t = now - 7200, v = 12 }, { t = now, v = 9.6 } }
 	card = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
 	t.eq(find_key(card, "spend").p.spans, { { t = "$2.40 spent in 2 h", s = "muted" } }, "under a day: no projection")
@@ -536,60 +575,62 @@ t.test("view: duplicate ids, a zero grant and odd values render", function()
 	render(payload, "details")
 end)
 
--- Each grid row as its card keys, a pair in brackets: "[a b] [c d]".
-local function grid_rows(out: any): { string }
-	local rows = {}
-	for _, row in find_key(out.main, "view").c do
-		t.eq(row.k, "row")
-		t.eq(row.p.wrap, true, "rows wrap by the panel's width")
-		local parts = {}
-		for _, child in row.c do
-			if child.k == "row" then
-				t.eq(child.p.role, "ai-limits.pair")
-				t.eq(child.p.wrap, true, "a pair wraps too")
-				local pair = {}
-				for _, card in child.c do
-					table.insert(pair, card.p.key)
-				end
-				table.insert(parts, "[" .. table.concat(pair, " ") .. "]")
-			else
-				table.insert(parts, child.p.key)
-			end
-		end
-		table.insert(rows, row.p.mark .. ": " .. table.concat(parts, " "))
-	end
-	return rows
-end
-
-t.test("view: the cards sit in even rows inside the centered page", function()
-	local payload = golden()
-	local out = render(payload, "overview")
+t.test("view: Overview lists the accounts in order, then the balance", function()
+	local out = render(golden(), "overview")
 	t.eq(find_key(out.main, "page").p.role, "ai-limits.page")
 	t.eq(find_key(out.dock, "page").p.role, "ai-limits.page", "the legend lines up with the page")
-	t.eq(find_key(out.main, "view").p.role, "ai-limits.cards")
-	t.eq(grid_rows(out), {
-		"4: [claude claude-work] [claude-ent claude-alt]",
-		"3: codex broken openrouter",
-	}, "seven cards: a row of four in two pairs, then three")
+	local grid = find_key(out.main, "view")
+	t.eq(grid.p.role, "ai-limits.cards")
+	local keys = {}
+	for _, card in grid.c do
+		table.insert(keys, card.p.key)
+	end
+	t.eq(keys, { "claude", "claude-work", "claude-ent", "claude-alt", "codex", "broken", "openrouter" })
 	t.eq(id_of(out.main, "tabs"), view_module.TABS_ID, "the block's select handler matches the tab strip's id")
 	local work = find_key(out.main, "claude-work")
 	t.eq(work.p["end"], (id_of(out.main, "claude-work") :: string) .. ".status", "the head's end names the badge")
 	t.eq(find_key(work, "status").k, "badge")
 	t.eq(find_key(work, "status").p.text, "token expired")
 	t.eq(find_key(out.main, "claude").p["end"], nil, "a working account has no badge")
+end)
 
-	payload.accounts = { payload.accounts[1], payload.accounts[2], payload.accounts[5] }
-	t.eq(grid_rows(render(payload, "overview")), { "4: [claude claude-work] [codex openrouter]" }, "the user's four cards")
-	for n, sizes in {
-		[1] = { 1 },
-		[3] = { 3 },
-		[5] = { 3, 2 },
-		[6] = { 3, 3 },
-		[8] = { 4, 4 },
-		[9] = { 3, 3, 3 },
-		[10] = { 4, 3, 3 },
-	} do
-		t.eq(view_module.row_sizes(n), sizes, tostring(n) .. " cards")
+t.test("view: card navigation follows reading order when IDs collide", function()
+	local payload = golden()
+	payload.accounts = { payload.accounts[1], payload.accounts[2] }
+	payload.accounts[1].id = "claude.account"
+	payload.accounts[2].id = "claude_account"
+	payload.balances = {}
+	local opts = { refreshing = false }
+	local f = fmt(payload)
+	local first = view_module.card_target(payload, nil, nil, -1)
+	t.eq(first, "claude_account")
+	local next_card = view_module.card_target(payload, nil, first, 1)
+	local out = view.render(payload, { tab = "overview", card = next_card }, f, opts)
+	t.eq(find_key(out.main, "claude_account").p.selected, nil)
+	t.eq(find_key(out.main, "claude_account_2").p.selected, true)
+	t.eq(id_of(out.main, "claude_account_2"), view_module.card_node_id("claude_account_2"))
+	local balance = view_module.card_target(payload, nil, next_card, 1)
+	t.eq(balance, "openrouter", "the unconfigured balance is reachable")
+	t.eq(view_module.card_target(payload, nil, balance, 1), balance)
+	t.eq(view_module.card_target(payload, false, next_card, 1), next_card, "hidden balance is skipped")
+	t.eq(view_module.card_target({ accounts = {} }, nil, nil, 0), nil)
+end)
+
+t.test("view: preview shows only the selected account or balance with its chart", function()
+	local payload = golden()
+	local f = fmt(payload)
+	local h = history.empty()
+	history.record(h, payload, f.now)
+	local opts = { refreshing = false, history = h }
+	for _, key in { "claude", "openrouter" } do
+		local out = view.render(payload, { tab = "overview", card = key, preview = true }, f, opts)
+		t.eq(find_key(out.main, "stats"), nil)
+		t.eq(find_key(out.main, "tabs"), nil)
+		local cards = find_key(out.main, "view").c
+		t.eq(#cards, 1)
+		t.eq(cards[1].p.key, key)
+		t.truthy(find_key(cards[1], "chart") ~= nil)
+		t.truthy(contains(out.dock, "Back to Overview"))
 	end
 end)
 
@@ -599,7 +640,8 @@ t.test("view: the credits tile says why there is no estimate", function()
 	local tile = find_key(render(payload, "overview").main, "stats").p.items[3]
 	t.eq(tile.label, "API credits")
 	t.eq(tile.value, "—")
-	t.eq(tile.sub, { { t = "1 Admin key missing", s = "warning" } })
+	t.eq(tile.tone, "warning")
+	t.truthy(contains(tile.title, "1 Admin key missing"))
 	for _, account in payload.accounts do
 		if type(account.credits) == "table" then
 			account.credits.state = "not-configured"
@@ -617,8 +659,7 @@ t.test("view: OpenRouter shows before its key is stored, unless turned off", fun
 	local tile = find_key(out.main, "stats").p.items[4]
 	t.eq(tile.label, "OpenRouter")
 	t.eq(tile.value, "—")
-	t.eq(tile.sub, { { t = "not configured", s = "muted" } })
-	t.eq(tile.title, format.text.hint.openrouter_key_missing)
+	t.eq(tile.title, "not configured\n" .. format.text.hint.openrouter_key_missing)
 	local card = find_key(out.main, "openrouter")
 	t.eq(card.k, "card")
 	t.truthy(contains(card, format.text.hint.openrouter_key_missing), "the card says how to store the key")
@@ -632,6 +673,11 @@ t.test("view: OpenRouter shows before its key is stored, unless turned off", fun
 	t.eq(find_key(off.main, "openrouter"), nil, "openrouter = false hides the card")
 	t.eq(#find_key(off.main, "stats").p.items, 3, "and the tile")
 	t.eq(#find_key(render(payload, "details", false, false).main, "sources").p.rows, 12, "and the Details row")
+
+	local h = history.empty()
+	h.balances.openrouter = { { t = fmt(payload).now, v = 9.6 } }
+	local unconfigured = find_key(render(payload, "overview", false, nil, h).main, "openrouter")
+	t.eq(find_key(unconfigured, "chart"), nil, "past readings alone don't show a chart for an unconfigured balance")
 end)
 
 t.test("widgets: ring view of each golden account", function()

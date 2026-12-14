@@ -91,6 +91,9 @@ t.test("format: local time comes from the injected converter", function()
 	end)
 	t.eq(plus_two.reset("2026-11-02T18:59:00Z"), "20:59")
 	t.eq(plus_two.cycle("2026-11-09T23:00:00Z"), "Nov 10")
+	local reset = util.parse_iso("2026-11-02T23:30:00Z") :: number
+	t.eq(f.reset_date(reset), "Mon, Nov 2 · 23:30")
+	t.eq(plus_two.reset_date(reset), "Tue, Nov 3 · 01:30", "weekday, date and time all follow local time")
 end)
 
 t.test("format: window labels, whole percents and the resets suffix", function()

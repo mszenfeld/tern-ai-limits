@@ -170,28 +170,30 @@ attempts stop for that source until you press Refresh.
 - **⌥⇧⌘U** (Ctrl+Alt+Shift+M elsewhere), or **AI Limits: Show limits** in the
   palette, opens the panel as a glimpse over the current tab; a click outside
   it closes it, and ⌥⇧⌘U again does too.
-- The panel is a centered page at most 1400 px wide. Its head shows the
-  account count and when it last updated. Under it, a panel of up to four
-  tiles: Tightest limit and Next reset (how long until it, then when and which
-  window), then API credits when an account has a credits block, and
-  OpenRouter unless `openrouter` is `false`. Then two tabs. **Overview** is a
-  grid of cards: one per account and one for the OpenRouter balance, drawn
-  large. An account card shows each usage window's value and bar, with a tick
-  where even use would leave the bar by now. Under the bar: when the window
-  resets, how long until then, and where its use since the window opened leads
-  at the same rate: `runs out in ~14 h` in amber when the limit would run out
-  before the reset, else `~92% left at reset`. Below the windows, a chart of
-  the account's main window (its week, else its longest window) since it
-  opened: what was left at each reading beside even pace, which falls from
-  100% to 0 at the reset. Then the API credits, with the same tick for the
-  billing cycle, and when they expire. A failed read shows its state in the
-  card's head. The OpenRouter card adds what the balance went down by and,
-  after a day of readings, how long it lasts at that rate
-  (`$2.40 spent in 2 d · lasts ~8 d at this rate`), over a chart of the
-  balance in the last 7 days. Cards come in rows of at most four, as
-  even as the count allows (five cards are 3 + 2), and a row wraps by the
-  panel's own width, not the window's: four cards draw as one row, 2 × 2 or
-  one column, never 3 + 1.
+- The glimpse is centered and up to 1120 px wide. Its height is capped at
+  1000 px in Overview with three or more cards, and at 760 px otherwise.
+  It shrinks and scrolls inside shorter Tern windows. Its head shows the
+  account count and when it last updated. **Overview** opens with a compact summary of
+  the tightest limit, next reset, API credits and OpenRouter balance when
+  available. Hover a summary item for its source or breakdown. Below it are
+  cards for each account and the OpenRouter balance. An account card shows
+  each usage window's value and bar, with a tick
+  where even use would leave the bar by now. Under the bar are the local
+  date and time of the reset and a separate countdown. An amber
+  `Runs out in ~14 h` badge flags a limit projected to run out before the
+  reset. Open **Reset details** on an account to see how much is projected
+  to remain in its other windows at reset. The account card also shows API
+  credits, with the same tick for the billing cycle, and when they expire.
+  A failed read shows its state in the card's head. The OpenRouter card
+  adds what the balance went down by and, after a day of readings, how
+  long it lasts at that rate (`$2.40 spent in 2 d · lasts ~8 d at this rate`).
+  Overview shows at most two cards per row and switches to one column
+  when the panel is too narrow for two.
+  Below the limits and reset details, each account's chart shows its main
+  window (its week, else its longest window) beside even pace, from 100%
+  at the start to 0 at the reset. The OpenRouter chart follows its spend
+  summary and shows the balance over the last 7 days. With multiple rows of
+  cards, the plots grow as the Tern window gets taller.
   **Details** is a table of every source with its state, when it was read
   and when it is read next, beside the selected source's card: what it reads,
   when it was read and last tried, how often it is checked, its plan or its
@@ -199,8 +201,14 @@ attempts stop for that source until you press Refresh.
   setting's card has Edit settings). Until you pick a source, the first that
   needs you is selected; the tab's count says how many do. The card moves
   under the table when the panel is too narrow for both.
-- Keys in the panel: Tab and ⇧Tab (or `[` and `]`) switch tabs, ↑ and ↓
-  pick a source in Details, `r` refreshes, Esc or `q` closes.
+- In **Overview**, ← or ↑ selects the previous card and → or ↓ selects the
+  next one in reading order. The panel scrolls to the selected card. Enter
+  gives that card and its larger chart the full width of the same popup.
+  The arrow keys still switch cards; Esc returns to Overview with the same
+  card selected.
+- Tab and ⇧Tab (or `[` and `]`) switch tabs, `p` opens or closes all Reset
+  details sections in Overview, ↑ and ↓ pick a source in Details, and `r`
+  refreshes. Esc outside the preview or `q` closes the panel.
 - **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a
   ring with the account's tightest window, its label and percentage left
   (styles `bar` and `text` are there too). Hover it for every window, the API
@@ -318,7 +326,7 @@ messages. There is no telemetry.
   window; it is not a login failure.
 - Claude extra usage keeps the currency the API returns; amounts other than
   USD show as a number followed by the currency code.
-- `runs out in ~…` and `~…% left at reset` assume the average rate since
+- `Runs out in ~…` and `~…% left at reset` assume the average rate since
   the window opened, so a burst early in the window weighs as much as the
   last hour. They show once a tenth of the window has gone and something has
   been used.
