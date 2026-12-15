@@ -1,5 +1,4 @@
--- The shared golden scenario (port of tests/scenario.py and
--- test_payload.py::test_full_scenario_matches_shared_golden).
+-- Golden payload across the supported subscription and API sources.
 
 local t = require("./support/t")
 local fake = require("./support/fake")
@@ -8,7 +7,7 @@ local engine_mod = require("../lib/engine")
 
 local Engine = engine_mod.Engine
 
-t.test("golden: a forced refresh reproduces Hermes' payload_full.json", function()
+t.test("golden: a forced refresh matches payload_full.json", function()
 	local sc = fixture.scenario()
 	local engine = Engine.new(sc.deps, sc.store)
 	engine:refresh("force")
@@ -26,15 +25,15 @@ t.test("golden: a forced refresh reproduces Hermes' payload_full.json", function
 	t.eq(payload.summary.accounts, 5)
 	t.eq(payload.summary.providers, 2)
 	t.falsy(payload.due, "due")
-	t.eq(payload.accounts[2].limits.state, "token-expired")
+	t.eq(payload.accounts[2].limits.reason, "claude-statusline-missing")
 	t.eq(payload.accounts[2].credits.reason, "admin-key-missing")
-	t.eq(payload.accounts[3].plan, "Enterprise")
-	t.eq(payload.accounts[4].limits.http_status, 429)
+	t.eq(payload.accounts[3].limits.windows, {})
+	t.eq(payload.accounts[4].limits.reason, "bad-response")
 	t.eq(payload.accounts[5].credits.spent_usd, 237.0)
 	t.eq(payload.accounts[6].limits.field, "vendor")
-	-- 4 Claude logins, 4 secret lookups; 8 requests (two OpenAI pages).
-	t.eq(#sc.deps.calls.http, 8, "requests")
-	t.eq(fake.count_runs(sc.deps, "/usr/bin/security"), 8, "keychain lookups")
+	t.eq(#sc.deps.calls.http, 4, "only costs and OpenRouter use HTTP directly")
+	t.eq(fake.count_runs(sc.deps, "/usr/bin/security"), 4, "only API keys are looked up")
+	t.eq(#sc.deps.calls.spawn, 1, "one Codex App Server session")
 end)
 
 t.test("golden: the payload survives a reload from the stored cache", function()

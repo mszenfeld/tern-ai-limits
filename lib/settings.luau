@@ -27,6 +27,7 @@ local ACCOUNT_FIELDS = {
 	label = true,
 	config_dir = true,
 	codex_home = true,
+	codex_bin = true,
 	credits = true,
 }
 local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
@@ -170,8 +171,9 @@ local function configured_account(
 	if unknown ~= nil then
 		return nil, unknown
 	end
-	local path_field = if vendor == "claude" then "config_dir" else "codex_home"
-	local wrong_field = if vendor == "claude" then "codex_home" else "config_dir"
+	local is_claude = vendor == "claude"
+	local path_field = if is_claude then "config_dir" else "codex_home"
+	local wrong_field = if is_claude then "codex_home" else "config_dir"
 	if raw[wrong_field] ~= nil then
 		return nil, wrong_field
 	end
@@ -179,6 +181,10 @@ local function configured_account(
 	local path = util.expand_home(raw_path, home)
 	if raw_path ~= nil and path == nil then
 		return nil, path_field
+	end
+	local bin = util.expand_home(raw.codex_bin, home)
+	if raw.codex_bin ~= nil and (is_claude or bin == nil) then
+		return nil, "codex_bin"
 	end
 	local credits, credits_error = parse_credits(raw.credits, vendor, keys)
 	if credits_error ~= nil then
@@ -189,8 +195,9 @@ local function configured_account(
 		id = identifier,
 		vendor = vendor,
 		label = label,
-		config_dir = if vendor == "claude" then path else nil,
-		codex_home = if vendor == "codex" then path else nil,
+		config_dir = if is_claude then path else nil,
+		codex_home = if is_claude then nil else path,
+		codex_bin = bin,
 		credits = credits,
 	},
 		nil

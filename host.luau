@@ -18,6 +18,10 @@ local DATA = tern.plugin.data
 local TICK_MS = 60000
 local TABS = view_module.TABS
 
+tern.on("unload", function()
+	deps_module.stop_children()
+end)
+
 -- The engine's persistence in tern.kv, whitelisted on the way in and out.
 -- Failures log a fixed line and return a fixed code, never exception text.
 local store: types.Store = {
@@ -59,10 +63,14 @@ do
 end
 
 local function record_history()
-	if history_module.record(history, engine.payload, deps.now()) and not pcall(tern.kv.set, "history", history) then
+	local invalidated = not engine.settings.failed and history_module.reconcile(history, engine.bindings)
+	local recorded = history_module.record(history, engine.payload, deps.now())
+	if (invalidated or recorded) and not pcall(tern.kv.set, "history", history) then
 		tern.log.warn("ai-limits: history not saved")
 	end
 end
+
+record_history()
 
 -- Open panels by pane id. A block has no close hook, so a panel whose pane
 -- is no longer listed is dropped on the next change.
@@ -213,7 +221,7 @@ local panel_block: BlockDef<Panel> = {
 				elseif key.name == "right" or key.name == "down" then 1
 				elseif key.name == "enter" and not panel.preview then 0
 				else nil
-			if step ~= nil and (engine.payload.updated_at ~= nil or not engine.refreshing) then
+			if step ~= nil and (engine.payload.attempted_at ~= nil or not engine.refreshing) then
 				local target = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card, step)
 				if target ~= nil and (target ~= panel.card or step == 0) then
 					panel.card = target

@@ -19,13 +19,12 @@ export type F = {
 	now: number,
 	money: (value: any) -> string,
 	number: (value: any) -> string,
-	currency: (value: any, code: any) -> string,
 	reset: (iso: any) -> string?,
 	reset_date: (t: number) -> string,
 	cycle: (iso: any) -> string?,
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
-	countdown: (iso: any) -> string,
+	countdown: (iso: any) -> string?,
 	within: (seconds: number) -> string,
 	resets_suffix: (iso: any) -> string?,
 	stamp: (t: number) -> string,
@@ -56,6 +55,7 @@ local function plural(n: number, one: string, many: string): string
 end
 
 local STORE_KEY = '"AI Limits: Store API key…"'
+local WITHIN_MINUTE = "within a minute"
 
 local function resets(x: string): string
 	return "resets " .. x
@@ -79,9 +79,12 @@ M.text = {
 	refreshing = "Refreshing",
 	tabs = { overview = "Overview", details = "Details" },
 	updated = function(ago: string): string
-		return "updated " .. ago .. " ago"
+		return "last successful read " .. ago .. " ago"
 	end,
 	not_read = "not read yet",
+	last_reading = function(value: string): string
+		return "Last reading: " .. value
+	end,
 	ago = function(ago: string): string
 		return ago .. " ago"
 	end,
@@ -117,6 +120,10 @@ M.text = {
 		expires = function(d: string): string
 			return "expires " .. d
 		end,
+		ended = function(d: string): string
+			return "cycle ended " .. d
+		end,
+		awaiting_reading = "Waiting for a fresh credit reading",
 		keys_missing = function(n: number): string
 			return plural(n, "Admin key", "Admin keys") .. " missing"
 		end,
@@ -135,9 +142,8 @@ M.text = {
 	end,
 	limits = {
 		no_windows = "No usage windows reported for this login.",
-		also_had = function(list: string): string
-			return "Response also had: " .. list
-		end,
+		awaiting_reading = "Waiting for a fresh usage reading",
+		some_elapsed = "Some usage windows have reset since the last reading.",
 	},
 	details = {
 		subtitle = "Where each number comes from",
@@ -156,16 +162,17 @@ M.text = {
 		end,
 		item = "Source",
 		state = "State",
-		read = "Read",
+		read = "Last read",
 		next = "Next check",
 		empty = "No sources yet",
 		none = "No source selected",
 		pick = "Select a source to see where its numbers come from.",
-		soon = "within a minute",
+		soon = WITHIN_MINUTE,
 		paused = "paused",
+		carried = "Values are from the last successful read.",
 		fact = {
 			source = "Reads",
-			read = "Read",
+			read = "Last successful read",
 			tried = "Last try",
 			checks = "Checks",
 			http = "HTTP status",
@@ -186,7 +193,6 @@ M.text = {
 	state = {
 		ok = "working",
 		no_session = "no session",
-		token_expired = "token expired",
 		not_logged_in = "not logged in",
 		no_credentials = "no credentials",
 		not_configured = "not configured",
@@ -195,19 +201,17 @@ M.text = {
 		not_read = "not read yet",
 	},
 	hint = {
-		no_session = "No active 5-hour session. It starts with your next Claude Code message.",
-		token_expired = {
-			claude = "Token expired: run Claude Code with this config dir.",
-			codex = "Token expired: run Codex with this CODEX_HOME.",
-		},
-		not_logged_in = {
-			claude = "No Claude Code login for this config dir. Sign in with Claude Code.",
-			codex = "No Codex login. Run codex login with this CODEX_HOME.",
-		},
+		no_session = "The last Claude Code status line reported a weekly limit but no 5-hour limit.",
+		not_logged_in = "No Codex login. Run codex login with this CODEX_HOME.",
+		claude_statusline_missing = "Enable the AI Limits status line helper in Claude Code, then complete a response.",
+		codex_app_server_missing = "Make sure codex is on Tern’s PATH or set codex_bin to a working executable.",
+		codex_app_server_unsupported = "Update Codex to a version with the App Server rate limits method.",
+		codex_app_server_error = "Codex App Server could not read your limits. Check the account in Codex.",
+		codex_home_invalid = "Set codex_home or CODEX_HOME to an absolute path.",
 		keychain_denied = "macOS Keychain access was denied. Press Refresh and choose Allow. Always Allow would let "
-			.. "any program that runs /usr/bin/security read this login without asking.",
-		unreadable_login = "The saved login could not be read. Sign in again with the vendor CLI.",
+			.. "any program that runs /usr/bin/security read this key without asking.",
 		api_key_login = "This is an API-key login. Sign in to Codex with a ChatGPT subscription to read limits.",
+		unsupported_login = "This Codex login does not report ChatGPT subscription limits.",
 		admin_key_missing = function(name: string): string
 			return "Store " .. name .. ": run " .. STORE_KEY .. " in the palette."
 		end,
@@ -234,11 +238,8 @@ M.text = {
 		end,
 		too_many = "More than 8 accounts; this one is skipped.",
 		network = "The source could not be reached because of a network error.",
-		bad_response = "The source returned an unreadable response.",
-		invalid_header = "A stored key or login field contains invalid characters. Store it again or sign in again.",
-		renew_rejected = "Anthropic did not renew this login. Sign in again with Claude Code (/login) for this config dir.",
-		renew_not_saved = "A renewed login could not be saved where Claude Code keeps it. Sign in again with Claude Code "
-			.. "(/login) for this config dir.",
+		bad_response = "The source returned an invalid or unsupported response.",
+		invalid_header = "A stored key contains invalid characters. Store it again.",
 		unknown_field = "unknown field",
 		config_not_list = function(field: string): string
 			return "Invalid setting (" .. field .. "): expected a list."
@@ -252,8 +253,10 @@ M.text = {
 		config_invalid = function(field: string): string
 			return "Invalid setting (" .. field .. ")."
 		end,
-		config_invalid_json = 'config.json is not valid JSON. Fix it with "AI Limits: Edit settings"; no accounts '
-			.. "are shown until then.",
+		config_unreadable = "AI Limits could not read config.json. Check that it is a readable, regular file "
+			.. "no larger than 64 KiB.",
+		config_invalid_json = 'config.json must contain a valid JSON object. Fix it with "AI Limits: Edit settings"; '
+			.. "no accounts are shown until then.",
 		storage_error = "Tern could not read or write the plugin's kv.json. AI Limits keeps its data in memory "
 			.. "until it works again.",
 	},
@@ -278,9 +281,6 @@ M.text = {
 		end,
 		aria = "Balance over the last 7 days",
 	},
-	extra_usage = function(used: string, limit: string): string
-		return "Extra usage: " .. used .. " of " .. limit
-	end,
 	codex_credits = function(x: string): string
 		return "Codex credits: " .. x
 	end,
@@ -313,20 +313,8 @@ M.text = {
 		end,
 	},
 	source = {
-		claude_limits = function(store: any): string
-			local from = if store == "keychain"
-				then " · login from macOS Keychain"
-				elseif store == "file" then " · login from the credentials file"
-				else ""
-			return "Claude OAuth usage endpoint" .. from
-		end,
-		codex_limits = function(store: any): string
-			local from = if store == "keychain"
-				then " · login from macOS Keychain"
-				elseif store == "file" then " · login from auth.json"
-				else ""
-			return "ChatGPT backend wham/usage" .. from
-		end,
+		claude_limits = "Claude Code status line snapshot",
+		codex_limits = "Codex App Server · account/rateLimits/read",
 		anthropic_credits = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
 		end,
@@ -350,7 +338,6 @@ M.text = {
 		end,
 		status = "Status",
 		updated = "Updated",
-		refreshing = "refreshing…",
 		not_read = "not read yet",
 	},
 }
@@ -403,15 +390,6 @@ function M.number(value: any): string
 	return (if negative then "-" else "") .. text
 end
 
--- An amount in `code`: dollars for USD, else the number followed by the code.
-function M.currency(value: any, code: any): string
-	if code == "USD" then
-		return M.money(value)
-	end
-	local text = M.number(value)
-	return if type(code) == "string" and code ~= "" then text .. " " .. code else text
-end
-
 -- How full a window is from its percentage left (Hermes toneForRemaining).
 function M.level(pct: any): Level
 	local n = util.finite(pct)
@@ -445,7 +423,6 @@ end
 local STATES: { [string]: { label: string, level: Level } } = {
 	ok = { label = T.state.ok, level = "good" },
 	["no-session"] = { label = T.state.no_session, level = "muted" },
-	["token-expired"] = { label = T.state.token_expired, level = "bad" },
 	["not-logged-in"] = { label = T.state.not_logged_in, level = "bad" },
 	["no-credentials"] = { label = T.state.no_credentials, level = "warn" },
 	["not-configured"] = { label = T.state.not_configured, level = "muted" },
@@ -455,31 +432,31 @@ local STATES: { [string]: { label: string, level: Level } } = {
 
 local SIMPLE_HINTS: { [string]: string } = {
 	["keychain-denied"] = T.hint.keychain_denied,
-	["unreadable-login"] = T.hint.unreadable_login,
+	["claude-statusline-missing"] = T.hint.claude_statusline_missing,
+	["codex-app-server-missing"] = T.hint.codex_app_server_missing,
+	["codex-app-server-unsupported"] = T.hint.codex_app_server_unsupported,
+	["codex-app-server-error"] = T.hint.codex_app_server_error,
+	["codex-home-invalid"] = T.hint.codex_home_invalid,
 	["api-key-login"] = T.hint.api_key_login,
+	["unsupported-login"] = T.hint.unsupported_login,
 	["openrouter-key-missing"] = T.hint.openrouter_key_missing,
 	["rate-limited"] = T.hint.rate_limited,
 	network = T.hint.network,
 	["bad-response"] = T.hint.bad_response,
 	["too-many-accounts"] = T.hint.too_many,
 	["invalid-header"] = T.hint.invalid_header,
-	["renew-rejected"] = T.hint.renew_rejected,
-	["renew-not-saved"] = T.hint.renew_not_saved,
 }
 
 -- The label, level and hint of a source record (`limits`, `credits` or a
 -- balance); `kind` is "limits", "credits" or "balance". Hermes stateText.
-function M.state_text(source: any, kind: string, vendor: any): StateText
+function M.state_text(source: any, kind: string, _vendor: any): StateText
 	local state = if type(source) == "table" then source.state else nil
 	local entry = if state == nil then { label = T.state.not_read, level = "muted" :: Level } else STATES[state] or STATES.error
 	local hint: string? = nil
-	local codex = vendor == "codex"
 	if state == "no-session" then
 		hint = T.hint.no_session
-	elseif state == "token-expired" then
-		hint = if codex then T.hint.token_expired.codex else T.hint.token_expired.claude
 	elseif state == "not-logged-in" then
-		hint = if codex then T.hint.not_logged_in.codex else T.hint.not_logged_in.claude
+		hint = T.hint.not_logged_in
 	elseif state == "not-configured" and kind == "credits" then
 		hint = T.hint.not_configured
 	elseif state == "timeout" then
@@ -503,7 +480,11 @@ function M.state_text(source: any, kind: string, vendor: any): StateText
 			hint = T.hint.invalid_config(if type(source.field) == "string" then source.field else T.hint.unknown_field)
 		end
 	end
-	return { label = entry.label, level = if reason == "rate-limited" then "warn" else entry.level, hint = hint }
+	return {
+		label = entry.label,
+		level = if reason == "rate-limited" or reason == "claude-statusline-missing" then "warn" else entry.level,
+		hint = hint,
+	}
 end
 
 -- "Anthropic", or with `short` "Claude"; unknown vendors read "Invalid account".
@@ -535,9 +516,7 @@ function M.source_description(account: any, kind: string): string
 		return T.source.config
 	end
 	if kind == "limits" then
-		return if account.vendor == "claude"
-			then T.source.claude_limits(limits.store)
-			else T.source.codex_limits(limits.store)
+		return if account.vendor == "claude" then T.source.claude_limits else T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	return if credits.provider == "anthropic"
@@ -555,6 +534,8 @@ function M.issue_hint(issue: any): string
 		return T.hint.config_unknown_key(field)
 	elseif reason == "invalid-value" then
 		return T.hint.config_invalid_value(field)
+	elseif reason == "config-unreadable" then
+		return T.hint.config_unreadable
 	elseif reason == "invalid-json" then
 		return T.hint.config_invalid_json
 	elseif reason == "storage-error" then
@@ -642,10 +623,12 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return if t ~= nil then M.ago(now - t) else nil
 	end
 
-	-- "in 1 d 18 h", "in 45 min", "in 0 min" for a span of time (Hermes
-	-- `countdown`), and for the time until `iso`.
+	-- Time until a future moment, in the largest useful units.
 	local function within(seconds: number): string
-		local minutes = math.max(0, math.floor(seconds / 60))
+		if seconds < 60 then
+			return WITHIN_MINUTE
+		end
+		local minutes = math.floor(seconds / 60)
 		local days, hours, mins = minutes // 1440, (minutes // 60) % 24, minutes % 60
 		local parts: { string } = {}
 		if days > 0 then
@@ -657,10 +640,11 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		if days == 0 and mins > 0 then
 			table.insert(parts, tostring(mins) .. " min")
 		end
-		return "in " .. (if #parts > 0 then table.concat(parts, " ") else "0 min")
+		return "in " .. table.concat(parts, " ")
 	end
-	local function countdown(iso: any): string
-		return within((parse(iso) or now) - now)
+	local function countdown(iso: any): string?
+		local t = parse(iso)
+		return if t ~= nil and t > now then within(t - now) else nil
 	end
 
 	-- "resets Tue 18:59", or nil without a reset time.
@@ -685,7 +669,6 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		now = now,
 		money = M.money,
 		number = M.number,
-		currency = M.currency,
 		reset = reset,
 		reset_date = reset_date,
 		cycle = cycle,

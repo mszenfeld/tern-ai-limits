@@ -92,33 +92,16 @@ local function limits(record: Row?): Row
 		end
 	end
 
-	local extra_usage: Row? = nil
-	local extra = values.extra_usage
-	if util.is_object(extra) then
-		extra_usage = { used = money(extra.used), limit = money(extra.limit), currency = extra.currency }
-	end
 	local codex_credits: Row? = nil
 	local codex = values.codex_credits
 	if util.is_object(codex) then
 		codex_credits = { balance = money(codex.balance), unlimited = codex.unlimited == true }
 	end
-	local ignored: { any } = {}
-	if util.is_list(values.ignored_fields) then
-		-- Lists read back from tern.kv carry a protected metatable that
-		-- table.clone refuses, so copy element by element.
-		for _, name in values.ignored_fields do
-			table.insert(ignored, name)
-		end
-	end
 
 	local out = status(record)
-	out.field = nil
-	out.store = values.store
 	out.windows = windows
 	out.banked_resets = values.banked_resets
-	out.extra_usage = extra_usage
 	out.codex_credits = codex_credits
-	out.ignored_fields = ignored
 	return out
 end
 
@@ -175,6 +158,9 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 		local state = account.limits.state
 		if state == "ok" or state == "no-session" then
 			for _, window in account.limits.windows do
+				if util.has_elapsed(window.reset_at, now) then
+					continue
+				end
 				local entry: Row = { account_id = account.id, vendor = account.vendor, label = account.label }
 				for _, key in SUMMARY_WINDOW_FIELDS do
 					entry[key] = window[key]
@@ -182,7 +168,7 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 				table.insert(windows, entry)
 			end
 		end
-		if account.credits.state == "ok" then
+		if account.credits.state == "ok" and not util.has_elapsed(account.credits.cycle_end, now) then
 			table.insert(credit_accounts, account)
 		end
 	end
@@ -220,10 +206,15 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 	local credit_summary: Row? = nil
 	if #credit_accounts > 0 then
 		local remaining, grant = 0, 0
+		local valid_until: string? = nil
 		local parts: { Row } = {}
 		for _, account in credit_accounts do
 			remaining += account.credits.remaining_usd or 0
 			grant += account.credits.grant_usd or 0
+			local cycle_end = account.credits.cycle_end
+			if type(cycle_end) == "string" and (valid_until == nil or cycle_end < valid_until) then
+				valid_until = cycle_end
+			end
 			table.insert(parts, {
 				account_id = account.id,
 				vendor = account.vendor,
@@ -234,6 +225,7 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 		credit_summary = {
 			remaining_usd = util.round(remaining, 2),
 			grant_usd = util.round(grant, 2),
+			valid_until = valid_until,
 			parts = parts,
 		}
 	end
@@ -280,6 +272,16 @@ function payload.build(
 	local intervals = settings.intervals
 	local accounts: { Row } = {}
 	local is_due = false
+	local updated_at: string? = nil
+	local attempted_at: string? = nil
+	-- Status timestamps are normalized to UTC, so lexical order is time order.
+	local function latest(previous: string?, value: any): string?
+		return if type(value) == "string" and (previous == nil or value > previous) then value else previous
+	end
+	local function mark_read(source: Row)
+		updated_at = latest(updated_at, source.fetched_at)
+		attempted_at = latest(attempted_at, source.attempted_at)
+	end
 	for _, entry in settings.entries do
 		if entry.kind == "invalid" then
 			table.insert(accounts, invalid_account(entry))
@@ -288,13 +290,16 @@ function payload.build(
 		local spec = entry :: AccountSpec
 		local limits_record = record_for(sources, spec.id .. ":limits", spec.vendor)
 		local credits_record = record_for(sources, spec.id .. ":credits", spec.vendor)
+		local usage, estimate = limits(limits_record), credits(spec, credits_record)
+		mark_read(usage)
+		mark_read(estimate)
 		table.insert(accounts, {
 			id = spec.id,
 			vendor = spec.vendor,
 			label = spec.label,
 			plan = if limits_record ~= nil then limits_record.plan else nil,
-			limits = limits(limits_record),
-			credits = credits(spec, credits_record),
+			limits = usage,
+			credits = estimate,
 		})
 		is_due = is_due
 			or due.record_is_due("windows", spec.vendor, limits_record, intervals, now, "due")
@@ -312,6 +317,7 @@ function payload.build(
 		row.key_name = values.key_name
 		row.key_service = values.key_service
 		row.balance_usd = money(values.balance_usd)
+		mark_read(row)
 		table.insert(balances, row)
 		is_due = is_due or due.record_is_due("balance", "openrouter", balance, intervals, now, "due")
 	end
@@ -329,7 +335,8 @@ function payload.build(
 		schema = payload.SCHEMA,
 		version = payload.VERSION,
 		generated_at = util.iso_utc(now),
-		updated_at = timestamp(cache.updated_at),
+		updated_at = updated_at,
+		attempted_at = attempted_at,
 		due = is_due,
 		refreshing = refreshing,
 		accounts = accounts,

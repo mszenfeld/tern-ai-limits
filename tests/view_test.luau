@@ -168,6 +168,14 @@ local function golden(): any
 	return serde.decode("json", fs.readFile("tests/fixtures/payload_full.json"))
 end
 
+-- Exercise the renderer's multi-window behavior independently of the source.
+local function with_scoped_week(): any
+	local payload = golden()
+	local windows = payload.accounts[1].limits.windows
+	windows[2] = { kind = "week", model = "Model A", used_pct = 1, remaining_pct = 99, reset_at = windows[1].reset_at }
+	return payload
+end
+
 local function fmt(payload: any)
 	return format.new(util.parse_iso(payload.generated_at) :: number, utc)
 end
@@ -197,7 +205,7 @@ t.test("view: overview of the golden payload", function()
 	local out = render(payload, "overview")
 	for _, text in {
 		"AI Limits",
-		"updated 0 s ago",
+		"last successful read 0 s ago",
 		"Tightest limit",
 		"11%",
 		"Claude · Main · Week",
@@ -213,14 +221,12 @@ t.test("view: overview of the golden payload", function()
 		"11% left",
 		"Wed, Nov 4 · 17:59",
 		"Runs out in ~14 h",
-		"~99% left at reset",
 		"Runs out in ~3 d 20 h",
 		"≈ $142.00 of $200.00",
 		"expires Nov 10 · in 7 d 10 h",
 		"$0 left, further spend uses purchased credits",
 		"No usage windows reported for this login.",
 		"2 resets banked",
-		"Extra usage: 0 EUR of 10 EUR",
 		"Invalid account entry (vendor).",
 	} do
 		t.truthy(contains(out.main, text), text)
@@ -243,15 +249,15 @@ t.test("view: overview of the golden payload", function()
 	local broken = find_key(out.main, "broken")
 	t.eq(broken.p.icon, "warn")
 	t.eq(find_key(out.main, "claude").p.icon, "provider-anthropic")
-	t.eq(find_key(out.main, "claude").p.meta, "Max 20x")
+	t.eq(find_key(out.main, "claude").p.meta, nil)
 	t.eq(find_key(out.main, "codex").p.icon, "provider-openai")
+	t.eq(find_key(out.main, "codex").p.meta, "Pro")
 	local balance = find_key(out.main, "openrouter")
 	t.eq(balance.k, "card", "the balance is a card among the accounts")
 	t.eq(balance.p.icon, "provider:openrouter")
 	t.eq(balance.p.meta, "pay-as-you-go")
 	t.truthy(contains(balance, "$9.60"), "the amount")
 	t.falsy(contains(find_key(out.main, "claude-ent"), "API credits"), "credits that are not configured stay off the card")
-	t.falsy(contains(out.main, "Response also had"), "response extras are a Details hint")
 	t.eq(#tabs.p.items, 2, "the charts and limits share Overview")
 	t.eq(tabs.p.items[2].label, { { t = "Details " }, { t = "5", s = "warning" } }, "attention count")
 	local refresh = find_key(out.main, "refresh")
@@ -261,7 +267,8 @@ t.test("view: overview of the golden payload", function()
 end)
 
 t.test("view: meters mark even pace and show reset facts and warnings without unfolding", function()
-	local out = render(golden(), "overview")
+	local payload = with_scoped_week()
+	local out = render(payload, "overview")
 	local claude = find_key(out.main, "claude")
 	local week = find_key(claude, "w1")
 	local bar = find_key(week, "bar")
@@ -280,16 +287,15 @@ t.test("view: meters mark even pace and show reset facts and warnings without un
 	t.eq(warning.p.tone, "warning")
 	t.eq(warning.p.text, "Runs out in ~14 h")
 
-	local fable = find_key(claude, "w2")
-	t.truthy(contains(find_key(fable, "reset-at"), "Wed, Nov 4 · 17:59"))
-	t.falsy(contains(fable, "left at reset"), "the regular forecast is not in the window row")
-	t.eq(find_key(fable, "runout"), nil, "a window on pace does not get a warning")
+	local scoped = find_key(claude, "w2")
+	t.truthy(contains(find_key(scoped, "reset-at"), "Wed, Nov 4 · 17:59"))
+	t.falsy(contains(scoped, "left at reset"), "the regular forecast is not in the window row")
+	t.eq(find_key(scoped, "runout"), nil, "a window on pace does not get a warning")
 	local details = find_key(claude, "reset-details")
 	t.eq(details.p.collapsed, true)
-	t.eq(find_key(details, "forecast").p.items, { { "Week · Fable", "~99% left at reset" } })
+	t.eq(find_key(details, "forecast").p.items, { { "Week · Model A", "~99% left at reset" } })
 	t.eq(find_key(find_key(out.main, "codex"), "reset-details"), nil, "warnings alone don't add a section")
 
-	local payload = golden()
 	local expanded = view.render(payload, { tab = "overview", show_reset_details = true }, fmt(payload), { refreshing = false })
 	t.eq(find_key(find_key(expanded.main, "claude"), "reset-details").p.collapsed, false)
 
@@ -301,7 +307,7 @@ t.test("view: meters mark even pace and show reset facts and warnings without un
 end)
 
 t.test("view: a same-day reset stays dated even when there is no pace estimate", function()
-	local payload = golden()
+	local payload = with_scoped_week()
 	local windows = payload.accounts[1].limits.windows
 	windows[1].reset_at = "2026-11-02T18:59:00Z"
 	windows[1].used_pct = nil
@@ -316,7 +322,7 @@ t.test("view: a same-day reset stays dated even when there is no pace estimate",
 end)
 
 t.test("view: the trend of each account's main window", function()
-	local payload = golden()
+	local payload = with_scoped_week()
 	local now = util.parse_iso(payload.generated_at) :: number
 	local h = history.empty()
 	t.truthy(history.record(h, payload, now), "the golden readings")
@@ -357,7 +363,7 @@ t.test("view: the trend of each account's main window", function()
 	t.eq(left.values[60].title, "Mon 15:59 · even pace 30%")
 	t.truthy(find_key(find_key(out.main, "codex"), "trend") ~= nil, "codex has its week")
 	t.eq(find_key(find_key(out.main, "claude-ent"), "trend"), nil, "no window, no trend")
-	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "an expired login has no reading")
+	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "a missing snapshot has no reading")
 	local no_history = find_key(render(payload, "overview").main, "claude")
 	t.eq(find_key(no_history, "trend"), nil, "no plot before the first reading")
 end)
@@ -438,14 +444,14 @@ t.test("view: details lists every source in a table beside the selected one's ca
 	t.eq(card.p.head, "Claude · Work · Limits")
 	t.eq(card.p.icon, "provider-anthropic")
 	t.eq(card.p["end"], (id_of(out.main, "detail") :: string) .. ".status", "the head's end names the badge")
-	t.eq(find_key(card, "status").p, { key = "status", text = "token expired", tone = "error" })
+	t.eq(find_key(card, "status").p, { key = "status", text = "not configured", tone = "warning" })
 	t.eq(find_key(card, "facts").p.items, {
-		{ "Reads", "Claude OAuth usage endpoint" },
-		{ "Read", { { t = "not yet", s = "muted" } } },
+		{ "Reads", "Claude Code status line snapshot" },
+		{ "Last successful read", { { t = "not yet", s = "muted" } } },
 		{ "Last try", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 5 min · next in 5 min" },
 	})
-	t.eq(find_key(card, "hint").p.spans, { { t = format.text.hint.token_expired.claude, s = "warning" } })
+	t.eq(find_key(card, "hint").p.spans, { { t = format.text.hint.claude_statusline_missing, s = "warning" } })
 	t.eq(find_key(card, "edit"), nil, "a source has no Edit settings")
 end)
 
@@ -458,7 +464,7 @@ t.test("view: the card of each kind of source", function()
 			"Reads",
 			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · grant − spend since cycle start",
 		},
-		{ "Read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
+		{ "Last successful read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },
 		{ "Billing cycle", "Oct 10 – Nov 10" },
 		{ "Spent", { { t = "$58.00", s = "mono" }, { t = " of $200.00", s = "muted" } } },
@@ -467,15 +473,17 @@ t.test("view: the card of each kind of source", function()
 	t.eq(find_key(credits, "hint"), nil, "a working source has no hint")
 
 	local limits = find_key(details(payload, "claude:limits").main, "detail")
-	t.eq(find_key(limits, "facts").p.items[4], { "Plan", "Max 20x" })
+	local codex = find_key(details(payload, "codex:limits").main, "detail")
+	t.eq(find_key(codex, "facts").p.items[1], { "Reads", "Codex App Server · account/rateLimits/read" })
+	t.eq(find_key(codex, "facts").p.items[4], { "Plan", "Pro" })
 	t.eq(
 		find_key(limits, "hint").p.spans,
-		{ { t = format.text.hint.no_session .. " Response also had: seven_day_cobalt", s = "muted" } },
+		{ { t = format.text.hint.no_session, s = "muted" } },
 		"a hint that needs nothing stays muted"
 	)
 
-	local limited = find_key(details(payload, "claude-alt:limits").main, "detail")
-	t.eq(find_key(limited, "facts").p.items[5], { "HTTP status", { { t = "429", s = "mono" } } })
+	local malformed = find_key(details(payload, "claude-alt:limits").main, "detail")
+	t.eq(find_key(malformed, "hint").p.spans, { { t = format.text.hint.bad_response, s = "warning" } })
 
 	local setting = find_key(details(payload, "config:intervals.costs").main, "detail")
 	t.eq(find_key(setting, "facts").p.items, { { "Reads", "Plugin settings (config.json)" } })
@@ -522,7 +530,7 @@ end)
 
 t.test("view: loading, empty and settings states", function()
 	local payload = golden()
-	payload.updated_at = nil
+	payload.updated_at, payload.attempted_at = nil, nil
 	local loading = render(payload, "overview", true)
 	local shimmer = find_key(loading.main, "view")
 	t.eq(shimmer.k, "shimmer")
@@ -530,6 +538,12 @@ t.test("view: loading, empty and settings states", function()
 	t.truthy(contains(loading.main, "Refreshing"), "busy badge")
 	t.eq(find_key(loading.main, "refresh").p.busy, true)
 	t.eq(find_key(render(payload, "details", true).main, "view").k, "shimmer")
+
+	payload.accounts, payload.balances = { payload.accounts[2] }, {}
+	payload.attempted_at = payload.generated_at
+	local retry = render(payload, "overview", true, false)
+	t.truthy(contains(find_key(retry.main, "claude-work"), "not configured"), "retrying a failed first read keeps its card visible")
+	t.truthy(contains(find_key(retry.main, "title"), "not read yet"), "an attempt has not changed the last successful read")
 
 	local empty = golden()
 	empty.accounts, empty.balances, empty.config_issues = {}, {}, {}
@@ -590,7 +604,7 @@ t.test("view: Overview lists the accounts in order, then the balance", function(
 	local work = find_key(out.main, "claude-work")
 	t.eq(work.p["end"], (id_of(out.main, "claude-work") :: string) .. ".status", "the head's end names the badge")
 	t.eq(find_key(work, "status").k, "badge")
-	t.eq(find_key(work, "status").p.text, "token expired")
+	t.eq(find_key(work, "status").p.text, "not configured")
 	t.eq(find_key(out.main, "claude").p["end"], nil, "a working account has no badge")
 end)
 
@@ -693,14 +707,14 @@ t.test("widgets: ring view of each golden account", function()
 	t.eq(codex.text, "Main 78%")
 	t.eq(codex.tone, "accent")
 	local work = widgets.view(payload, "claude-work", f)
-	t.eq(work.text, "Work · token expired")
-	t.eq(work.tone, "error")
+	t.eq(work.text, "Work · not configured")
+	t.eq(work.tone, "warn")
 	t.eq(work.value, nil)
 	local ent = widgets.view(payload, "claude-ent", f)
 	t.eq(ent.text, "Enterprise · working")
 	local alt = widgets.view(payload, "claude-alt", f)
 	t.eq(alt.text, "Alt · error")
-	t.eq(alt.tone, "warn", "rate limited")
+	t.eq(alt.tone, "error", "malformed snapshot")
 	t.eq(widgets.view(payload, "broken", f), nil, "invalid accounts get no widget")
 	t.eq(widgets.view(payload, "missing", f), nil)
 	payload.accounts[1].limits = { windows = {} }
@@ -712,12 +726,12 @@ t.test("widgets: ring view of each golden account", function()
 end)
 
 t.test("widgets: hover card rows", function()
-	local payload = golden()
+	local payload = with_scoped_week()
 	local f = fmt(payload)
 	local card = widgets.view(payload, "claude", f).card
 	t.eq(card[1], { label = "5-hour session", text = "no session", tone = "muted" })
 	t.eq(card[2], { label = "Week", text = "11% left · resets Wed 17:59", tone = "error" })
-	t.eq(card[3], { label = "Week · Fable", text = "99% left · resets Wed 17:59" }, "a healthy window is not colored")
+	t.eq(card[3], { label = "Week · Model A", text = "99% left · resets Wed 17:59" }, "a healthy window is not colored")
 	t.eq(card[4], { label = "API credits", text = "≈ $142.00 of $200.00 · expires Nov 10" })
 	t.eq(card[5], {
 		id = "refresh",
@@ -728,15 +742,125 @@ t.test("widgets: hover card rows", function()
 	t.eq(#card, 5)
 	local work = widgets.view(payload, "claude-work", f).card
 	t.eq(work[1], { label = "API credits", text = "no credentials", tone = "warn" }, "the state, short enough to fit")
-	t.eq(work[2], { label = "Status", text = "token expired", tone = "error" })
+	t.eq(work[2], { label = "Status", text = "not configured", tone = "warn" })
 	t.eq(work[3].id, "refresh")
 	local ent = widgets.view(payload, "claude-ent", f).card
 	t.eq(#ent, 1, "not-configured credits and ok limits add no rows")
+end)
+
+t.test("widgets: Updated follows this account's limits, not the latest attempt or another source", function()
+	local payload = golden()
+	local f = fmt(payload)
+	local limits = payload.accounts[1].limits
+	limits.fetched_at = "2026-11-02T13:42:00Z"
 	payload.refreshing = true
-	t.eq(widgets.view(payload, "codex", f).card[3].text, "refreshing…")
-	payload.updated_at = nil
-	payload.refreshing = false
-	t.eq(widgets.view(payload, "codex", f).card[3].text, "not read yet")
+	local main = widgets.view(payload, "claude", f).card
+	t.eq(main[#main].text, "7 min ago")
+	local codex = widgets.view(payload, "codex", f).card
+	t.eq(codex[#codex].text, "0 s ago")
+	local work = widgets.view(payload, "claude-work", f).card
+	t.eq(work[#work].text, "not read yet", "an attempt alone is not a reading")
+end)
+
+t.test("freshness: a reset at render time leaves the remaining live window usable", function()
+	local payload = with_scoped_week()
+	local limits = payload.accounts[1].limits
+	limits.windows[1].reset_at = "2026-11-02T13:50:00Z"
+	payload.summary.tightest.reset_at = limits.windows[1].reset_at
+	payload.summary.next_reset.reset_at = limits.windows[1].reset_at
+	local built_at = fmt(payload).now
+	local h = history.empty()
+	history.record(h, payload, built_at)
+	local f = format.new(built_at + 60, utc)
+
+	local out = view.render(payload, { tab = "overview" }, f, { refreshing = false, history = h })
+	local account = find_key(out.main, "claude")
+	local past = find_key(account, "w1")
+	t.truthy(contains(past, "Last reading: 11% left"))
+	t.truthy(contains(find_key(past, "reset-at"), "Mon, Nov 2 · 13:50"))
+	t.eq(find_key(past, "bar"), nil)
+	t.eq(find_key(past, "countdown"), nil)
+	t.eq(find_key(account, "trend"), nil, "do not extend the expired primary window's history")
+	t.eq(find_key(find_key(account, "w2"), "bar").p.value, 0.99)
+	t.falsy(contains(account, "Waiting for a fresh usage reading"))
+	local stats = find_key(out.main, "stats").p.items
+	t.eq(stats[1].value, "—", "a cached summary cannot make an expired limit live")
+	t.eq(stats[2].value, "—", "a cached reset cannot become a zero countdown")
+
+	local widget = widgets.view(payload, "claude", f)
+	t.eq(widget.value, 0.99)
+	t.eq(widget.text, "Main 99%")
+	t.eq(widget.card[2], { label = "Week", text = "Last reading: 11% left · Reset at: 13:50", tone = "muted" })
+	t.eq(widget.card[3].text, "99% left · resets Wed 17:59")
+end)
+
+t.test("freshness: elapsed windows and credit cycles are historical only", function()
+	local payload = with_scoped_week()
+	local account = payload.accounts[1]
+	account.limits.windows[1].reset_at = payload.generated_at
+	account.limits.windows[2].reset_at = "2026-11-02T13:48:00Z"
+	account.credits.cycle_end = payload.generated_at
+	payload.summary.credits.valid_until = payload.generated_at
+
+	local f = fmt(payload)
+	local out = render(payload, "overview")
+	local card = find_key(out.main, "claude")
+	local credits_tile = find_key(out.main, "stats").p.items[3]
+	t.eq(credits_tile.value, "—", "an aggregate can age out between payload builds")
+	t.truthy(contains(credits_tile.title, "Waiting for a fresh credit reading"))
+	t.truthy(contains(card, "Waiting for a fresh usage reading"))
+	t.eq(find_key(find_key(card, "w2"), "bar"), nil)
+	local credits = find_key(card, "credits")
+	t.truthy(contains(credits, "Last reading: ≈ $142.00 of $200.00"))
+	t.truthy(contains(credits, "cycle ended Nov 2"))
+	t.eq(find_key(credits, "bar"), nil)
+	t.falsy(contains(card, "in 0 min"))
+
+	local widget = widgets.view(payload, "claude", f)
+	t.eq(widget.value, nil)
+	t.eq(widget.tone, "muted")
+	t.truthy(contains(widget.text, "Waiting for a fresh usage reading"))
+	t.eq(widget.card[4], { label = "API credits", text = "Last reading: ≈ $142.00 of $200.00 · cycle ended Nov 2", tone = "muted" })
+	local credit_details = find_key(details(payload, "claude:credits").main, "detail")
+	t.truthy(contains(credit_details, "Last reading: $58.00"))
+	t.truthy(contains(credit_details, "cycle ended Nov 2"))
+end)
+
+t.test("freshness: failed reads keep historical numbers without meters or projections", function()
+	local payload = with_scoped_week()
+	local f = fmt(payload)
+	local h = history.empty()
+	history.record(h, payload, f.now)
+	h.balances.openrouter = { { t = f.now - 2 * 86400, v = 12 }, { t = f.now, v = 9.6 } }
+	local account = payload.accounts[1]
+	account.limits.state, account.limits.reason = "error", "network"
+	account.limits.fetched_at = "2026-11-02T13:42:00Z"
+	account.credits.state = "timeout"
+	account.credits.remaining_usd = 0
+	payload.balances[1].state, payload.balances[1].reason = "error", "network"
+
+	local out = render(payload, "overview", false, nil, h)
+	local card = find_key(out.main, "claude")
+	t.truthy(contains(card, "Last reading: 11% left"))
+	t.eq(find_key(card, "bar"), nil)
+	t.eq(find_key(card, "countdown"), nil)
+	t.eq(find_key(card, "trend"), nil)
+	t.eq(find_key(card, "reset-details"), nil)
+	t.falsy(contains(card, "further spend uses purchased credits"))
+	local balance = find_key(out.main, "openrouter")
+	t.truthy(contains(balance, "Last reading: $9.60"))
+	t.eq(find_key(balance, "trend"), nil)
+	t.eq(find_key(balance, "spend"), nil)
+
+	local widget = widgets.view(payload, "claude", f)
+	t.eq(widget.text, "Main · error")
+	t.eq(widget.value, nil)
+	t.eq(widget.card[1], { label = "Week", text = "Last reading: 11% left · Reset at: Wed 17:59", tone = "muted" })
+	t.eq(widget.card[3], { label = "API credits", text = "Last reading: ≈ $0.00 of $200.00 · timed out", tone = "muted" })
+	t.eq(widget.card[#widget.card].text, "7 min ago")
+	local detail = find_key(details(payload, "claude:limits").main, "detail")
+	t.truthy(contains(detail, "Values are from the last successful read."))
+	t.truthy(contains(detail, "Last try"))
 end)
 
 t.test("widgets: the card keeps 32 rows, Refresh last, texts cut at 200", function()

@@ -212,7 +212,13 @@ t.test("settings: valid accounts expand paths, strip labels and default key name
 	local parsed = parse({
 		accounts = {
 			account({ config_dir = "~/claude-work", label = "  Main  " }),
-			account({ id = "codex-work", vendor = "codex", codex_home = "~/codex-work", credits = { grant_usd = 100, cycle_day = 31 } }),
+			account({
+				id = "codex-work",
+				vendor = "codex",
+				codex_home = "~/codex-work",
+				codex_bin = "~/.local/bin/codex",
+				credits = { grant_usd = 100, cycle_day = 31 },
+			}),
 			account({ id = "z", label = "Główne", credits = { grant_usd = 0.01, cycle_day = 1, admin_key = "A0" } }),
 		},
 	})
@@ -224,6 +230,7 @@ t.test("settings: valid accounts expand paths, strip labels and default key name
 			vendor = "codex",
 			label = "codex-work",
 			codex_home = HOME .. "/codex-work",
+			codex_bin = HOME .. "/.local/bin/codex",
 			credits = { grant_usd = 100, cycle_day = 31, key_name = "AI_LIMITS_OPENAI_ADMIN_KEY" },
 		},
 		{
@@ -263,6 +270,8 @@ t.test("settings: validation errors name the exact field", function()
 		{ account({ config_dir = "" }), "config_dir" },
 		{ account({ config_dir = 1 }), "config_dir" },
 		{ account({ vendor = "codex", codex_home = "relative" }), "codex_home" },
+		{ account({ vendor = "codex", codex_bin = "relative" }), "codex_bin" },
+		{ account({ vendor = "claude", codex_bin = "/synthetic/codex" }), "codex_bin" },
 		{ account({ credits = "wrong" }), "credits" },
 		{ account({ credits = {} }), "credits.grant_usd" },
 		{ account({ credits = { grant_usd = 0, cycle_day = 10 } }), "credits.grant_usd" },
@@ -336,14 +345,25 @@ end)
 
 -- config (step 2, R4)
 
-t.test("config: template without default directories lists no accounts", function()
+t.test("config: accounts discovered after opening settings stay visible without editing the file", function()
 	local deps = fake.deps()
-	local text = config.template(deps)
-	t.truthy(string.find(text, '"accounts": %[%]'), text)
-	t.truthy(string.find(text, '"windows": 300', 1, true), text)
-	local with_dirs = fake.deps({ dirs = { "/home/test/.claude" } })
-	local decoded = require("@lune/serde").decode("json", config.template(with_dirs))
-	t.eq(decoded.accounts, { { id = "claude", vendor = "claude", label = "Default" } })
+	t.eq(config.ensure(deps, "/data"), nil)
+	t.eq(config.load(deps, "/data").entries, {})
+
+	deps.dirs["/home/test/.claude"] = true
+	t.eq(config.load(deps, "/data").entries, {
+		{ kind = "account", id = "claude", vendor = "claude", label = "Default" },
+	})
+
+	deps.env.CODEX_HOME = "/home/test/work"
+	deps.dirs["/home/test/work"] = true
+	t.eq(config.load(deps, "/data").entries[2], {
+		kind = "account", id = "codex", vendor = "codex", label = "Default", codex_home = "/home/test/work",
+	})
+
+	fake.write_config(deps, { accounts = json.array({}) })
+	t.eq(config.ensure(deps, "/data"), nil)
+	t.eq(config.load(deps, "/data").entries, {}, "a deliberately empty list stays empty")
 end)
 
 t.test("config: ensure writes the template only when missing", function()
@@ -373,6 +393,7 @@ t.test("config: load handles missing, invalid, non-object, oversized and unreada
 		deps.files["/data/config.json"] = text
 		t.eq(config.load(deps, "/data"), failed, text)
 	end
+	failed.issues = { { field = "config.json", reason = "config-unreadable" } }
 	deps.files["/data/config.json"] = "{" .. string.rep(" ", 64 * 1024) .. "}"
 	t.eq(config.load(deps, "/data"), failed, "oversized")
 	deps.files["/data/config.json"] = '{"accounts": []}'

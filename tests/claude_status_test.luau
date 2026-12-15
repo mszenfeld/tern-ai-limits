@@ -1,0 +1,136 @@
+local t = require("./support/t")
+local fake = require("./support/fake")
+local claude = require("../lib/sources/claude")
+local types = require("../lib/types")
+
+local HOME = "/home/test"
+local DEFAULT_DIR = HOME .. "/.claude"
+local WORK_DIR = HOME .. "/claude-work"
+local FILE = DEFAULT_DIR .. "/ai-limits-status.json"
+local WORK_FILE = WORK_DIR .. "/ai-limits-status.json"
+local NOW = 1767225600 -- 2026-01-01T00:00:00Z
+local OBSERVED = NOW - 60
+local SESSION = { used_percentage = 0, resets_at = NOW + 3600 }
+local WEEK = { used_percentage = 12.5, resets_at = NOW + 7 * 86400 }
+
+local function read(deps: any, config_dir: string?, alive: (() -> boolean)?): types.SourceResult
+	local spec: types.AccountSpec = {
+		kind = "account",
+		id = "claude",
+		vendor = "claude",
+		label = "Main",
+		config_dir = config_dir,
+	}
+	local results: { types.SourceResult } = {}
+	claude.fetch(deps, spec, 3500, function(outcome)
+		table.insert(results, outcome)
+	end, alive)
+	t.eq(#results, 1)
+	t.eq(deps.calls.run, {}, "no keychain, Claude or HTTP process")
+	t.eq(deps.calls.warn, {})
+	return results[1]
+end
+
+local function snapshot(deps: any, path: string, value: any)
+	deps.files[path] = deps.encode_json(value, false)
+end
+
+local NOT_CONFIGURED = { state = "not-configured", reason = "claude-statusline-missing", data = {} }
+local BAD_RESPONSE = { state = "error", reason = "bad-response", data = {} }
+
+t.test("Claude status line: missing snapshot ignores legacy login files", function()
+	local deps = fake.deps({
+		home = HOME,
+		platform = "macos",
+		files = { [DEFAULT_DIR .. "/.credentials.json"] = "legacy login" },
+	})
+	t.eq(read(deps), NOT_CONFIGURED)
+	t.eq(deps.calls.read, { FILE })
+end)
+
+t.test("Claude status line: explicit profile does not fall back to another profile", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
+	deps.files[WORK_DIR .. "/.credentials.json"] = "legacy login"
+	local configured = HOME .. "//claude-work/./"
+	t.eq(claude.directory(deps, nil), DEFAULT_DIR)
+	t.eq(claude.directory(deps, configured), WORK_DIR)
+	t.eq(read(deps, configured), NOT_CONFIGURED)
+
+	snapshot(deps, WORK_FILE, { schema = 1, observed_at = OBSERVED, seven_day = WEEK })
+	t.eq(read(deps, configured), {
+		state = "no-session",
+		observed_at = OBSERVED,
+		data = { windows = { { kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" } } },
+	})
+	t.eq(deps.calls.read, { WORK_FILE, WORK_FILE })
+end)
+
+t.test("Claude status line: zero is a reading and polling preserves observation time", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, {
+		schema = 1,
+		observed_at = OBSERVED,
+		five_hour = SESSION,
+		seven_day = WEEK,
+		plan = "legacy plan",
+		extra_usage = { used = 3 },
+		seven_day_opus = WEEK,
+	})
+	local expected = {
+		state = "ok",
+		observed_at = OBSERVED,
+		data = {
+			windows = {
+				{ kind = "session", used_pct = 0, reset_at = "2026-01-01T01:00:00Z" },
+				{ kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" },
+			},
+		},
+	}
+	t.eq(read(deps), expected)
+	fake.set_now(deps, NOW + 120)
+	t.eq(read(deps), expected)
+end)
+
+t.test("Claude status line: a valid snapshot with no windows is a successful reading", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED })
+	t.eq(read(deps), { state = "ok", observed_at = OBSERVED, data = { windows = {} } })
+end)
+
+t.test("Claude status line: unreadable, oversized and invalid JSON are bad responses", function()
+	local deps = fake.deps({ home = HOME, now = NOW, unreadable = { FILE } })
+	t.eq(read(deps), BAD_RESPONSE)
+	deps.unreadable[FILE] = nil
+	local payload = deps.encode_json({ schema = 1, observed_at = OBSERVED }, false)
+	deps.files[FILE] = payload .. string.rep(" ", 8192)
+	t.eq(read(deps), BAD_RESPONSE)
+	deps.files[FILE] = "{invalid json"
+	t.eq(read(deps), BAD_RESPONSE)
+end)
+
+t.test("Claude status line: invalid schema, timestamps or windows reject the whole snapshot", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	for _, case in {
+		{ "unknown schema", { schema = 2, observed_at = OBSERVED, five_hour = SESSION } },
+		{ "missing timestamp", { schema = 1, five_hour = SESSION } },
+		{ "string timestamp", { schema = 1, observed_at = tostring(OBSERVED), five_hour = SESSION } },
+		{ "future timestamp", { schema = 1, observed_at = NOW + 1, five_hour = SESSION } },
+		{ "fractional timestamp", { schema = 1, observed_at = OBSERVED + 0.5, five_hour = SESSION } },
+		{ "wrong window shape", { schema = 1, observed_at = OBSERVED, five_hour = false, seven_day = WEEK } },
+		{ "out of range usage", { schema = 1, observed_at = OBSERVED, five_hour = { used_percentage = 101, resets_at = NOW } } },
+		{ "missing reset", { schema = 1, observed_at = OBSERVED, five_hour = { used_percentage = 0 } } },
+		{ "unrepresentable reset", { schema = 1, observed_at = OBSERVED, five_hour = { used_percentage = 0, resets_at = 253402300800 } } },
+	} do
+		snapshot(deps, FILE, case[2])
+		t.eq(read(deps), BAD_RESPONSE, case[1] :: string)
+	end
+end)
+
+t.test("Claude status line: an inactive fetch does not read the file", function()
+	local deps = fake.deps({ home = HOME })
+	t.eq(read(deps, nil, function()
+		return false
+	end), { state = "timeout", data = {} })
+	t.eq(deps.calls.read, {})
+end)

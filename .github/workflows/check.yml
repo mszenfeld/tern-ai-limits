@@ -1,0 +1,38 @@
+name: Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tests and Luau types
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Download pinned tools and SDK definitions
+        run: |
+          tools="$RUNNER_TEMP/ai-limits-ci"
+          mkdir -p "$tools/bin" .tools
+
+          curl -fsSL --retry 3 https://github.com/lune-org/lune/releases/download/v0.11.1/lune-0.11.1-macos-aarch64.zip -o "$tools/lune.zip"
+          printf '%s  %s\n' 0592c9b37c06f208f7d90e5d750e76101b9ba6191cd693ef34667f4f1f1063d4 "$tools/lune.zip" | shasum -a 256 -c
+          unzip -q "$tools/lune.zip" lune -d "$tools/bin"
+
+          curl -fsSL --retry 3 https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-macos.zip -o "$tools/luau-lsp.zip"
+          printf '%s  %s\n' 7d3936e8dec6dc77547abd061d2e950da392562a5f94858b880f23dba50d84cd "$tools/luau-lsp.zip" | shasum -a 256 -c
+          unzip -q "$tools/luau-lsp.zip" luau-lsp -d .tools
+          chmod +x "$tools/bin/lune" .tools/luau-lsp
+
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/stencil-hq/tern-sdk/62e3b485402faf629d6b506fde81e19e4869bcd6/plugins/tern.d.luau -o "$tools/tern.d.luau"
+          printf '%s\n' "$tools/bin" >> "$GITHUB_PATH"
+      - name: Check
+        run: scripts/check.sh "$RUNNER_TEMP/ai-limits-ci/tern.d.luau"

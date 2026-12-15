@@ -11,20 +11,18 @@ still use on every AI account you pay for:
 ⌥⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
 per account sits in the widget bar at the foot of the window.
 
-It is a standalone Luau port of the Hermes plugin `hermes-ai-limits`: the
-settings, login reading, the five vendor endpoints, the cache, the scheduling
-and the status payload work the same way, without Hermes at runtime.
+It started as a standalone Luau port of `hermes-ai-limits`. It does not need
+Hermes at runtime. Subscription usage comes from the vendor CLIs.
 
 ## Requirements
 
-- Tern 0.9.29 or later.
-- macOS for API keys: they are stored in the login Keychain. On other systems
-  usage windows still work from the vendor CLIs' credential files, but credit
-  estimates and the OpenRouter balance only show their setup hint.
-- `/usr/bin/curl`, which sends every vendor request.
-- An existing Claude Code or Codex subscription login for usage windows.
-  Organization Admin API keys are needed only for API credit estimates, and an
-  OpenRouter Management key only for its balance.
+- Tern with `tern.process.spawn` support (tested with 0.9.56).
+- A Claude Code subscription login and `jq` for the status line helper, or a
+  ChatGPT subscription login in Codex and a working executable on Tern's
+  daemon or login `PATH`, or configured in `codex_bin`.
+  Set up only the providers you use.
+- macOS Keychain and `/usr/bin/curl` for the optional API credit estimates
+  and OpenRouter balance. Subscription windows do not require API keys.
 
 ## Install
 
@@ -47,9 +45,9 @@ Settings live in `config.json` in the plugin's data directory:
 ~/Library/Application Support/Tern/plugin-data/ai-limits/config.json
 ```
 
-Run **AI Limits: Edit settings** in the palette to open it. When the file is
-missing it is created first, with the default accounts found on this Mac and
-the default intervals. For example:
+Run **AI Limits: Edit settings** in the palette to open it. If the file is
+missing, the plugin creates it with the default intervals and leaves account
+discovery on. For example, to select specific accounts:
 
 ```json
 {
@@ -78,9 +76,11 @@ the default intervals. For example:
 ```
 
 - Omit `accounts` to use the default directories that exist: `CLAUDE_CONFIG_DIR`
-  or `~/.claude`, and `CODEX_HOME` or `~/.codex`, each labeled `Default`. Set
-  `"accounts": []` to show no subscription accounts. `"accounts": {}` reads as
-  an empty list too, because Tern decodes `[]` and `{}` alike.
+  or `~/.claude`, and `CODEX_HOME` or `~/.codex`, each labeled `Default`. If
+  an older starter file already has an `accounts` list, remove that field to
+  restore discovery. Set `"accounts": []` to show no subscription accounts.
+  `"accounts": {}` also reads as an empty list because Tern decodes `[]` and
+  `{}` alike.
 - List each login separately, up to 8 accounts; later entries are shown as
   skipped. Each `id` must be unique, 1–32 characters, start with a lowercase
   letter and contain only lowercase letters, digits and `-` (ids double as
@@ -89,6 +89,9 @@ the default intervals. For example:
 - `config_dir` is for Claude Code and `codex_home` for Codex. A path is `~`,
   `~/…` or absolute; relative paths are invalid. Without one, Claude uses
   `~/.claude` and Codex `CODEX_HOME` or `~/.codex`.
+- `codex_bin` optionally selects an absolute or `~/…` path to the Codex
+  executable for that account. Use it when Tern's `PATH` does not find the
+  installation you use in your terminal.
 - `credits` is optional. `grant_usd` is the subscription API grant you
   actually received, greater than 0 and at most 100000. `cycle_day` is the
   monthly billing day, 1–31; cycles start at midnight UTC, and days missing
@@ -113,9 +116,50 @@ the default intervals. For example:
 
 Problems show in the panel's Details tab: an invalid account entry names its
 field, and an unknown or invalid setting is reported and ignored. A
-`config.json` that is not valid JSON, whose root is not an object or that is
-larger than 64 KiB shows no accounts until it is fixed; the cached readings
-are kept meanwhile and come back with the fixed file.
+`config.json` that cannot be read, is larger than 64 KiB or does not contain
+a valid JSON object shows no accounts until it is fixed. The panel
+distinguishes a read failure from invalid contents and keeps the cached
+readings in either case.
+
+## Subscription usage
+
+### Claude Code
+
+Add `statusLine` to the Claude Code profile's `settings.json`, using the full
+path to the helper in your checkout:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "sh '/absolute/path/to/tern-ai-limits/scripts/claude-statusline.sh'"
+  }
+}
+```
+
+If you already use a status line, add its executable and arguments after
+`--`. For example, use `"command": "sh '/absolute/path/to/tern-ai-limits/scripts/claude-statusline.sh' -- bash ~/.claude/statusline.sh"`.
+Both commands get the same JSON input; the helper keeps the existing display
+and writes `ai-limits-status.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`.
+Point the plugin's `config_dir` at the same profile if you use a custom
+directory. For an existing inline command with shell pipes or redirections,
+put that command in a script and pass the script after `--`.
+
+Complete a response in Claude Code, then refresh AI Limits. Claude Code
+provides the [status line input](https://code.claude.com/docs/en/statusline#rate-limit-usage)
+after a response; a Tern refresh can read the latest snapshot but cannot
+make Claude Code generate one. The snapshot's own timestamp is shown as
+the last read. The status line supplies the shared five-hour and weekly
+windows, not Claude plan names, per-model windows or extra usage.
+
+### Codex
+
+Install or update Codex and sign in with ChatGPT in the profile you want
+to track. For a custom profile, use the same `CODEX_HOME` when you sign in
+and as `codex_home` in the plugin. AI Limits starts the
+[Codex App Server](https://learn.chatgpt.com/docs/app-server) briefly to
+read its account and limits. API-key logins do not report subscription
+limits; you can still configure API credit estimates separately.
 
 ## API keys
 
@@ -159,11 +203,8 @@ An item you created with another tool may not trust `/usr/bin/security`: the
 first read then shows a macOS dialog (choose **Always Allow** for unattended
 polling, with the same trade-off).
 
-Reading a Claude Code or Codex login from the Keychain may show a macOS dialog.
-Choose **Allow** for one read. **Always Allow** authorizes the general-purpose
-`/usr/bin/security` helper, so other programs running as your user could then
-read that login without a dialog. After Deny or a Keychain timeout, automatic
-attempts stop for that source until you press Refresh.
+After a Keychain denial or timeout on an API key read, automatic attempts
+stop for that source until you press Refresh.
 
 ## Use
 
@@ -224,77 +265,71 @@ attempts stop for that source until you press Refresh.
 
 The host refreshes sources that are due a second after loading and then every
 minute. Refresh (`r`, the button, a widget's Refresh) asks for a manual
-update, but each source keeps a 30-second minimum between attempts. One
-refresh has a 25-second budget, and a slow or failing source does not hide the
+update, but each source keeps a 30-second minimum between attempts. If the
+clock moves back, the next attempt starts that interval again. One refresh
+has a 25-second budget, and a slow or failing source does not hide the
 others. After a timeout, HTTP failure, rate limit or network error, the last
-successful data stays visible next to the latest error state.
+successful reading is shown as historical data. Once a window resets, its
+old reading no longer counts toward the current limits or pace projections.
+The panel shows the time of its latest successful reading; each widget
+shows when its account's usage was last read.
 
 ## Permissions & privacy
 
-The plugin makes GET requests to these five endpoints, and one POST:
+The plugin makes GET requests to these endpoints for the optional API
+features:
 
 | Endpoint | Credential and purpose |
 |----------|------------------------|
-| `https://api.anthropic.com/api/oauth/usage` | The configured Claude Code login's OAuth token, sent as Bearer authorization; subscription usage windows. |
-| `https://platform.claude.com/v1/oauth/token` | POST, only when a Claude Code login has expired: its refresh token in the JSON body, with Claude Code's OAuth client id and the login's scopes; renews the login (below). |
-| `https://chatgpt.com/backend-api/wham/usage` | The configured Codex login's access token, sent as Bearer authorization, with account id and residency headers when present; subscription usage windows. |
 | `https://api.anthropic.com/v1/organizations/analytics/cost` | The account's Anthropic Admin key, sent in `x-api-key`; organization cost since the billing-cycle start. |
 | `https://api.openai.com/v1/organization/costs` | The account's OpenAI Admin key, sent as Bearer authorization; organization cost since the billing-cycle start. |
 | `https://openrouter.ai/api/v1/credits` | `AI_LIMITS_OPENROUTER_KEY`, sent as Bearer authorization; credits minus usage. |
 
-Every request runs `/usr/bin/curl -q --config -`. The URL, headers and body
+Each of these requests runs `/usr/bin/curl -q --config -`. The URL and headers
 go to curl on stdin as a config file, so credentials never appear in a process's
 arguments; `-q` keeps curl from reading a `.curlrc`. The config allows HTTPS
 only (`proto = "=https"`), has no `location` option, so curl never follows a
 redirect and never forwards a credential to another host (a redirect is
 reported as an HTTP error), stops a body larger than 1 MiB while it
 downloads, bounds each request's time and identifies itself as
-`tern-ai-limits/0.1.0`. A key or login field holding control characters is
+`tern-ai-limits/0.1.0`. A key holding control characters is
 refused before anything runs. Tern's own `tern.fetch` is not used because it
 follows redirects and would forward `x-api-key` with them.
 
-Credential sources are limited to:
+Subscription usage uses two local interfaces:
 
-- macOS Keychain services `Claude Code-credentials` for the default Claude
-  login and `Claude Code-credentials-<8 hex>` for a configured directory.
-  Claude reads the Keychain first, then `.credentials.json` only if the item
-  is absent.
-- `.credentials.json` in the selected Claude Code configuration directory.
-- `auth.json` in the selected `codex_home`, else `CODEX_HOME`, else
-  `~/.codex`. If it is absent on macOS, Keychain service `Codex Auth` with
-  account `cli|<16 hex>`.
-- Keychain service `tern-ai-limits`, accounts `AI_LIMITS_*` and any
-  configured `credits.admin_key` name, for API keys; or, for a key that
-  `config.json`'s `keys` maps, the generic password it names (service and
-  optional account). Key values are never read from `config.json`.
+- Claude Code's opt-in status line helper writes an owner-only
+  `ai-limits-status.json` under the selected Claude configuration directory.
+  It keeps the observation time, percentages and reset times only. Nothing
+  else from the status line input (including session or project data) is
+  written or logged. The plugin reads this file only if it is regular and
+  no larger than 8 KiB. Remove the helper from your status line and delete
+  the file to stop collecting Claude Code usage.
+- The plugin launches `codex app-server --listen stdio://`, with the profile
+  directory set through the child process's `CODEX_HOME`. It calls
+  `account/read` without asking for a token refresh, then
+  `account/rateLimits/read` for a ChatGPT login. Codex handles authentication
+  and any network requests made by the App Server. The plugin does not keep
+  account identifiers or email addresses from its replies, and does not
+  start a thread or make model requests.
 
-Keychain items are read with `/usr/bin/security find-generic-password … -w`.
-Login files are read with a 64 KiB bound and must be regular files. Store API
-key only opens a terminal tab where `security` asks you for the key.
-
-**Claude Code logins are renewed.** A Claude Code access token lasts about
-eight hours, and only Claude Code renews it while you use it. When a source
-finds its login expired, the plugin does what Claude Code does: it trades
-the refresh token at `platform.claude.com` and stores the new tokens back
-where Claude Code keeps them, so Claude Code goes on with them. In the
-Keychain item that is `security -i` with `add-generic-password -U … -X <hex>`
-on stdin, the way Claude Code writes it; in `.credentials.json` it is the
-file itself. Only `accessToken`, `refreshToken` and `expiresAt` of
-`claudeAiOauth` change; the rest of the stored JSON (MCP logins included)
-stays byte for byte, and the plugin reads the item back to check it. A
-refresh token is single-use: the new tokens are stored even when the refresh
-that asked ran out of time. A refused refresh token (`renew-rejected`) is
-not sent again; sign in with Claude Code (`/login`) to fix it. An item too
-large for one `security -i` line (about 1.9 KB of JSON) is left alone and
-shows `token expired`. Codex logins are never written.
+The plugin does not read or modify Claude Code or Codex login files, tokens
+or Keychain items. For the optional API features, it reads only the keys
+under Keychain service `tern-ai-limits` or the explicit overrides in
+`config.json`'s `keys`, via `/usr/bin/security find-generic-password … -w`.
+Key values never go in `config.json`. **Store API key…** opens a terminal
+tab where `security` asks you for the key.
 
 The cache is the `cache` entry of `tern.kv`, in `kv.json` in the plugin's data
 directory. It holds whitelisted display data only: numbers, model labels,
-plan and source names, states, times, the names of unhandled response fields
-and key names. It never holds tokens, key values, credential paths or raw
-responses. Empty lists may be written as `{}` there; the plugin reads both
-alike. The `history` entry beside it feeds the charts: for each account id,
-its main window's kind, model, reset time and length, and at most 85
+plan and source names, states, times and key names. It never holds tokens,
+key values, credential paths or raw responses. The cache and charts store
+a digest of each configured source so a changed profile directory or Keychain
+selection does not inherit old readings. Upgrading from an older version
+that used the CLI logins directly discards the old subscription readings
+without dropping API credit or OpenRouter readings with a matching digest.
+The `history` entry beside the cache feeds the charts.
+For each account it keeps the main window's kind, model, reset time, length and at most 85
 readings of when the window was read and the percentage used, one per
 2-hour slot of a week; for the OpenRouter balance, when it was read and the
 amount, one per 2-hour slot. A window's readings are dropped once it has
@@ -312,20 +347,14 @@ messages. There is no telemetry.
   which can only lower the estimate. Purchased API credits are not visible.
   The first grant may be prorated, so enter the grant you actually received.
   New Anthropic subscribers can claim their credits after 7 days.
-- A symlinked `.credentials.json` or `auth.json` is refused: login files are
-  read with a size bound, which accepts regular files only.
 - API keys are macOS-only (Keychain).
 - `"accounts": {}` reads as an empty list, not as an invalid setting.
-- A Claude Code session open in the same configuration directory that renews
-  its token at the same moment as the plugin can find its refresh token
-  spent and ask for `/login`. The plugin renews only logins that have already
-  expired, which an active Claude Code session renews before they do.
-- Expired Codex tokens are not refreshed: run Codex with the same
-  `CODEX_HOME`.
-- `no session` means Claude returned a weekly window but no 5-hour session
-  window; it is not a login failure.
-- Claude extra usage keeps the currency the API returns; amounts other than
-  USD show as a number followed by the currency code.
+- `no session` means the Claude Code status line reported a weekly limit but
+  no five-hour limit. If the status line stops supplying rate limits, the
+  helper leaves the last snapshot untouched; it remains dated and its windows
+  stop counting as current after their reported reset. A missing snapshot
+  shows setup instructions. An invalid snapshot or App Server reply is an
+  error.
 - `Runs out in ~…` and `~…% left at reset` assume the average rate since
   the window opened, so a burst early in the window weighs as much as the
   last hour. They show once a tenth of the window has gone and something has
@@ -343,9 +372,10 @@ scripts/check.sh
 ```
 
 runs the Lune tests (`lune run tests/run`), then luau-lsp over `host.luau`,
-`window.luau` and `lib/**/*.luau` against Tern API types that
-`tern plugin types` writes into a temporary directory. Any luau-lsp
-diagnostic fails it, and so does a missing tool:
+`window.luau` and `lib/**/*.luau`. It uses the installed Tern's API types
+unless you pass `scripts/check.sh /path/to/tern.d.luau`. The checker adjusts
+the duplicate `PaneEvent` in affected SDK versions in a temporary copy.
+Any luau-lsp diagnostic fails the check, and so does a missing tool:
 
 - Lune 0.11.1 or later: `brew install lune`.
 - luau-lsp 1.70.1 in `.tools/` (gitignored):
@@ -355,6 +385,10 @@ diagnostic fails it, and so does a missing tool:
   curl -fsSL -o .tools/luau-lsp.zip https://github.com/JohnnyMorganz/luau-lsp/releases/download/1.70.1/luau-lsp-macos.zip
   unzip -o .tools/luau-lsp.zip -d .tools && chmod +x .tools/luau-lsp
   ```
+
+GitHub Actions runs the same check on macOS for pull requests and pushes to
+`main`. It uses pinned Lune, luau-lsp and a public Tern SDK revision; it does
+not need Tern installed or any provider credentials.
 
 `tern plugin types .` writes `tern.d.luau` (gitignored) for an editor's
 luau-lsp. That file is the source of truth for the Tern API; the docs site

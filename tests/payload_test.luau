@@ -59,7 +59,7 @@ t.test("payload: summary ties, future resets, rounding and failed sources", func
 				window(89, late),
 				window(89, early),
 				window(12.34, nil),
-				window(10, util.iso_utc(NOW)),
+				window(99, util.iso_utc(NOW)),
 			}),
 			["claude-ent:limits"] = record("no-session", { window(50, util.iso_utc(NOW + 5)) }),
 			["claude-alt:limits"] = record("error", { window(99, util.iso_utc(NOW + 1)) }),
@@ -74,8 +74,24 @@ t.test("payload: summary ties, future resets, rounding and failed sources", func
 	t.eq(out.summary.next_reset.reset_at, util.iso_utc(NOW + 5))
 	t.eq(out.accounts[1].limits.windows[3].remaining_pct, 87.7)
 	t.eq(out.accounts[1].limits.windows[3].used_pct, 12.3)
+	t.eq(out.accounts[1].limits.windows[4].remaining_pct, 1, "elapsed readings stay available as history")
 	t.eq(out.summary.openrouter_usd, nil)
 	t.eq(out.balances[1].balance_usd, 100.0)
+end)
+
+t.test("payload: aggregate credits exclude an elapsed cycle but retain the last reading", function()
+	local settings, cache = refreshed()
+	local claude_cycle = cache.sources["claude:credits"]
+	local codex_cycle = cache.sources["codex:credits"]
+	local next_end = util.iso_utc(NOW + 60)
+	claude_cycle.cycle_end = util.iso_utc(NOW)
+	codex_cycle.cycle_end = next_end
+	local out = build(settings, cache)
+	t.eq(out.summary.credits.valid_until, next_end)
+	t.eq(out.summary.credits.grant_usd, codex_cycle.grant_usd)
+	t.eq(out.summary.credits.parts[1].account_id, "codex")
+	t.eq(out.accounts[1].credits.remaining_usd, claude_cycle.remaining_usd)
+	t.eq(build(settings, cache, { now = NOW + 60 }).summary.credits, nil)
 end)
 
 t.test("payload: an empty cache has null unread sources and the configured balance", function()
@@ -192,7 +208,6 @@ t.test("payload: builds from lists with a protected metatable", function()
 	local settings = parse({ accounts = { { id = "claude", vendor = "claude", label = "Main" } }, openrouter = false })
 	local cache = {
 		schema = 1,
-		updated_at = "2026-11-02T13:49:00Z",
 		sources = {
 			["claude:limits"] = {
 				vendor = "claude",
@@ -200,11 +215,9 @@ t.test("payload: builds from lists with a protected metatable", function()
 				attempted_at = "2026-11-02T13:49:00Z",
 				fetched_at = "2026-11-02T13:49:00Z",
 				windows = tagged({ { kind = "week", used_pct = 40, reset_at = "2026-11-05T00:00:00Z" } }),
-				ignored_fields = tagged({ "spend", "weekly_scoped_shares" }),
 			},
 		},
 	}
 	local out = build(settings, cache)
-	t.eq(out.accounts[1].limits.ignored_fields, { "spend", "weekly_scoped_shares" })
 	t.eq(out.accounts[1].limits.windows[1].remaining_pct, 60)
 end)

@@ -165,7 +165,7 @@ end
 
 -- One row of the Details tab: a source of numbers or a setting that needs
 -- fixing. `record` holds its state and read times, `job` the refresh kind
--- whose interval it follows (nil for a setting), `extra` what the hint adds.
+-- whose interval it follows (nil for a setting).
 type Source = {
 	id: string,
 	item: string,
@@ -174,7 +174,6 @@ type Source = {
 	state: format.StateText,
 	record: { [string]: any },
 	job: string?,
-	extra: string?,
 	account: any,
 	setting: boolean,
 }
@@ -191,10 +190,6 @@ local function sources(payload: Payload, balances: { any }): { Source }
 		local valid = type(account.credits) == "table"
 		local icon = if valid then provider_icon(account.vendor) else "warn"
 		local limits = if type(account.limits) == "table" then account.limits else {}
-		local ignored: { string } = {}
-		for _, name in list(limits.ignored_fields) do
-			table.insert(ignored, tostring(name))
-		end
 		table.insert(out, {
 			id = unique(used, id .. ":limits"),
 			item = T.details.limits_item(who),
@@ -203,7 +198,6 @@ local function sources(payload: Payload, balances: { any }): { Source }
 			state = format.state_text(limits, "limits", account.vendor),
 			record = limits,
 			job = if valid then "windows" else nil,
-			extra = if #ignored > 0 then T.limits.also_had(table.concat(ignored, ", ")) else nil,
 			account = account,
 			setting = not valid,
 		})
@@ -379,18 +373,18 @@ function M.new(ui: UI): View
 		})
 	end
 
-	-- Keep the clock and countdown visible. Only a forecast that runs out
-	-- before reset needs a badge here; other forecasts belong in Reset details.
-	local function window_reset(window: any, p: pace.Pace?, f: F): Node?
-		local reset = if p ~= nil then p.reset elseif type(window.reset_at) == "string" then util.parse_iso(window.reset_at) else nil
+	-- Keep the reset time even for a last reading. Only current windows get
+	-- a countdown or a forecast that runs out before reset.
+	local function window_reset(reset: number?, current: boolean, p: pace.Pace?, f: F): Node?
 		if reset == nil then
 			return nil
 		end
+		local facts: { Node } = { reset_fact("reset-at", T.reset.at, f.reset_date(reset), "start") }
+		if current then
+			table.insert(facts, reset_fact("countdown", T.reset.countdown, f.within(reset - f.now), "end"))
+		end
 		local children: { Node } = {
-			ui.node("row", { key = "facts", wrap = true, gap = "xs", justify = "between", align = "start" }, {
-				reset_fact("reset-at", T.reset.at, f.reset_date(reset), "start"),
-				reset_fact("countdown", T.reset.countdown, f.within(reset - f.now), "end"),
-			}),
+			ui.node("row", { key = "facts", wrap = true, gap = "xs", justify = "between", align = "start" }, facts),
 		}
 		if p ~= nil and p.runs_out ~= nil then
 			table.insert(children, ui.node("row", { key = "warning" }, {
@@ -424,7 +418,7 @@ function M.new(ui: UI): View
 			return nil
 		end
 		local window = history.primary(windows)
-		if window == nil then
+		if window == nil or util.has_elapsed(window.reset_at, f.now) then
 			return nil
 		end
 		local s = history.series(h, account.id, window, f.now)
@@ -553,7 +547,8 @@ function M.new(ui: UI): View
 	-- The credits tile: the summed estimate, else why there is none.
 	local function credits_tile(payload: Payload, summary: { [string]: any }, f: F): { [string]: any }?
 		local credits = summary.credits
-		if type(credits) == "table" then
+		local expired = type(credits) == "table" and util.has_elapsed(credits.valid_until, f.now)
+		if type(credits) == "table" and not expired then
 			local per_vendor: { [string]: number } = {}
 			for _, part in list(credits.parts) do
 				local vendor = tostring(part.vendor)
@@ -579,6 +574,8 @@ function M.new(ui: UI): View
 				configured += 1
 				if c.reason == "admin-key-missing" then
 					missing += 1
+				elseif not expired and c.state == "ok" and util.has_elapsed(c.cycle_end, f.now) then
+					expired = true
 				end
 			end
 		end
@@ -586,6 +583,9 @@ function M.new(ui: UI): View
 			return nil
 		end
 		local reason = if missing > 0 then T.credits.keys_missing(missing) else T.credits.not_connected
+		if expired then
+			reason = if missing > 0 then T.credits.awaiting_reading .. " · " .. reason else T.credits.awaiting_reading
+		end
 		return {
 			label = T.tile.credits,
 			value = T.tile.none,
@@ -601,7 +601,9 @@ function M.new(ui: UI): View
 
 		if #list(payload.accounts) > 0 then
 			local tightest = summary.tightest
-			local pct = if type(tightest) == "table" then util.finite(tightest.remaining_pct) else nil
+			local pct = if type(tightest) == "table" and not util.has_elapsed(tightest.reset_at, f.now)
+				then util.finite(tightest.remaining_pct)
+				else nil
 			if pct ~= nil then
 				table.insert(items, {
 					label = T.tile.tightest,
@@ -614,10 +616,11 @@ function M.new(ui: UI): View
 			end
 
 			local reset = summary.next_reset
-			if type(reset) == "table" then
+			local countdown = if type(reset) == "table" then f.countdown(reset.reset_at) else nil
+			if countdown ~= nil then
 				table.insert(items, {
 					label = T.tile.next_reset,
-					value = f.countdown(reset.reset_at),
+					value = countdown,
 					title = (f.reset(reset.reset_at) or T.tile.none)
 						.. " · "
 						.. format.vendor_name(reset.vendor, true)
@@ -674,30 +677,42 @@ function M.new(ui: UI): View
 	local function credits_rows(body: { Node }, account: any, f: F)
 		local credits = account.credits
 		local state = format.state_text(credits, "credits", account.vendor)
+		local elapsed = util.has_elapsed(credits.cycle_end, f.now)
+		local current = credits.state == "ok" and not elapsed
 		local remaining, grant = util.finite(credits.remaining_usd), util.finite(credits.grant_usd)
 		local ratio: number? = nil
 		local level: Level = "muted"
 		local spans: { Span }
 		local expiry: Node? = nil
 		if remaining ~= nil and grant ~= nil then
-			if grant > 0 then
-				ratio = math.clamp(remaining / grant, 0, 1)
-				level = format.level((ratio :: number) * 100)
+			if current and grant > 0 then
+				local fraction = math.clamp(remaining / grant, 0, 1)
+				ratio = fraction
+				level = format.level(fraction * 100)
 			end
-			local cycle = f.cycle(credits.cycle_end)
-			if cycle ~= nil then
-				expiry = with(note("due", T.credits.expires(cycle) .. " · " .. f.countdown(credits.cycle_end)), { role = DUE_ROLE })
+			if current or elapsed then
+				local cycle = f.cycle(credits.cycle_end)
+				if cycle ~= nil then
+					local countdown = if current then f.countdown(credits.cycle_end) else nil
+					local timing = if elapsed then T.credits.ended(cycle)
+						elseif countdown ~= nil then T.credits.expires(cycle) .. " · " .. countdown
+						else nil
+					if timing ~= nil then
+						expiry = with(note("due", timing), { role = DUE_ROLE })
+					end
+				end
 			end
-			spans = value_spans(T.credits.value(f.money(remaining), f.money(grant)), level)
+			local text = T.credits.value(f.money(remaining), f.money(grant))
+			spans = value_spans(if current then text else T.last_reading(text), level)
 		else
 			spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 		end
-		table.insert(
-			body,
-			gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level, expiry, pace_mark(pace.cycle(credits, f.now)))
-		)
-		if remaining == 0 and grant ~= nil then
+		local mark = if ratio ~= nil then pace_mark(pace.cycle(credits, f.now)) else nil
+		table.insert(body, gauge("credits", label(T.credits.row, T.credits.tip), ratio, spans, level, expiry, mark))
+		if current and remaining == 0 and grant ~= nil then
 			table.insert(body, note("zero", T.credits.zero))
+		elseif remaining ~= nil and grant ~= nil and credits.state ~= "ok" then
+			table.insert(body, note("credits-status", state.label, VALUE_TOKEN[state.level]))
 		end
 		if state.hint ~= nil then
 			table.insert(body, note("credits-hint", state.hint))
@@ -722,9 +737,10 @@ function M.new(ui: UI): View
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
 		local body: { Node } = {}
+		local current_limits = limits.state == "ok" or limits.state == "no-session"
 
 		local status: Node? = nil
-		if limits.state ~= "ok" and limits.state ~= "no-session" then
+		if not current_limits then
 			local state = format.state_text(limits, "limits", account.vendor)
 			status = with(ui.badge(state.label, VIEW_TONE[state.level]), { key = "status" })
 			if state.hint ~= nil then
@@ -736,21 +752,26 @@ function M.new(ui: UI): View
 			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
 		end
 		local forecasts: { { Spans } }? = nil
+		local all_elapsed = #windows > 0
 		for i, window in windows do
+			local reset = util.parse_iso(window.reset_at)
+			local elapsed = reset ~= nil and reset <= f.now
+			all_elapsed = all_elapsed and elapsed
+			local current = current_limits and not elapsed
 			local pct = util.finite(window.remaining_pct)
-			local level: Level = format.level(pct)
+			local level: Level = if current then format.level(pct) else "muted"
 			local text = if pct ~= nil then T.pct_left(pct) else T.no_session
 			local name = format.window_label(window)
-			local p = pace.window(window, f.now)
+			local p = if current then pace.window(window, f.now) else nil
 			table.insert(
 				body,
 				gauge(
 					"w" .. tostring(i),
 					label(name),
-					if pct ~= nil then pct / 100 else nil,
-					value_spans(text, level),
+					if current and pct ~= nil then pct / 100 else nil,
+					value_spans(if current then text else T.last_reading(text), level),
 					level,
-					window_reset(window, p, f),
+					window_reset(reset, current, p, f),
 					pace_mark(if p ~= nil then p.elapsed else nil)
 				)
 			)
@@ -767,8 +788,10 @@ function M.new(ui: UI): View
 		end
 		if limits.state == "ok" and #windows == 0 then
 			table.insert(body, note("no-windows", T.limits.no_windows))
+		elseif current_limits and all_elapsed then
+			table.insert(body, note("awaiting", T.limits.awaiting_reading))
 		end
-		local chart = trend(account, windows, f, h)
+		local chart = if current_limits and not all_elapsed then trend(account, windows, f, h) else nil
 		if chart ~= nil then
 			table.insert(body, chart)
 		end
@@ -778,22 +801,19 @@ function M.new(ui: UI): View
 			credits_rows(body, account, f)
 		end
 
-		local extra = limits.extra_usage
-		if type(extra) == "table" then
-			local used = f.currency(extra.used, extra.currency)
-			table.insert(body, note("extra", T.extra_usage(used, f.currency(extra.limit, extra.currency))))
-		end
 		local codex = limits.codex_credits
 		if type(codex) == "table" then
 			local value = if codex.unlimited == true
 				then T.unlimited
 				elseif util.finite(codex.balance) == nil then T.tile.none
 				else f.number(codex.balance)
-			table.insert(body, note("codex-credits", T.codex_credits(value)))
+			local text = T.codex_credits(value)
+			table.insert(body, note("codex-credits", if current_limits then text else T.last_reading(text)))
 		end
 		local banked = util.finite(limits.banked_resets)
 		if account.vendor == "codex" and banked ~= nil then
-			table.insert(body, note("banked", T.banked(banked), "success"))
+			local text = T.banked(banked)
+			table.insert(body, if current_limits then note("banked", text, "success") else note("banked", T.last_reading(text)))
 		end
 
 		local props = account_header(account, key)
@@ -810,19 +830,28 @@ function M.new(ui: UI): View
 		local amount = util.finite(balance.balance_usd)
 		local body: { Node }
 		if amount ~= nil then
+			local current = balance.state == "ok"
+			local text = f.money(amount)
 			body = {
 				ui.node("col", { key = "balance", gap = "none" }, {
-					ui.node("text", { key = "amount", role = FIGURE_ROLE, spans = { ui.span(f.money(amount)) }, wrap = "none" }),
+					ui.node("text", {
+						key = "amount", role = FIGURE_ROLE, wrap = "none",
+						spans = { if current then ui.span(text) else ui.span(T.last_reading(text), "muted") },
+					}),
 					note("sub", T.balance.account),
 				}),
 			}
-			local spend = balance_spend(balance, amount, f, h)
-			if spend ~= nil then
-				table.insert(body, spend)
-			end
-			local chart = balance_trend(balance, f, h)
-			if chart ~= nil then
-				table.insert(body, chart)
+			if current then
+				local spend = balance_spend(balance, amount, f, h)
+				if spend ~= nil then
+					table.insert(body, spend)
+				end
+				local chart = balance_trend(balance, f, h)
+				if chart ~= nil then
+					table.insert(body, chart)
+				end
+			else
+				table.insert(body, note("balance-status", state.label, VALUE_TOKEN[state.level]))
 			end
 		else
 			body = { gauge("balance", label(T.balance.row), nil, { ui.span(state.label, VALUE_TOKEN[state.level]) }, "muted") }
@@ -885,7 +914,7 @@ function M.new(ui: UI): View
 		end
 		local interval = due.interval(intervals, source.job :: string)
 		local left = attempted + interval - f.now
-		return if left < 60 then T.details.soon else f.within(left), interval
+		return if due.attempt_is_due(attempted, f.now, interval) or left < 60 then T.details.soon else f.within(left), interval
 	end
 
 	-- A moment read, as a fact: "08:41 · 2 min ago".
@@ -928,16 +957,43 @@ function M.new(ui: UI): View
 		if status ~= nil then
 			fact(T.details.fact.http, { ui.span(tostring(status), "mono") })
 		end
-		if source.job == "windows" and type(source.account.plan) == "string" then
-			fact(T.details.fact.plan, source.account.plan)
+		local freshness: string? = nil
+		if record.fetched_at ~= nil and record.state ~= "ok" and record.state ~= "no-session" and record.state ~= "not-configured" then
+			freshness = T.details.carried
+		end
+		if source.job == "windows" then
+			if type(source.account.plan) == "string" then
+				fact(T.details.fact.plan, source.account.plan)
+			end
+			if freshness == nil then
+				local elapsed, live = false, false
+				for _, window in list(record.windows) do
+					if util.has_elapsed(window.reset_at, f.now) then
+						elapsed = true
+					else
+						live = true
+					end
+				end
+				if elapsed then
+					freshness = if live then T.limits.some_elapsed else T.limits.awaiting_reading
+				end
+			end
 		elseif source.job == "costs" then
 			local from, to = f.cycle(record.cycle_start), f.cycle(record.cycle_end)
+			local elapsed = util.has_elapsed(record.cycle_end, f.now)
 			if from ~= nil and to ~= nil then
 				fact(T.details.fact.cycle, T.details.cycle(from, to))
 			end
+			if elapsed and to ~= nil then
+				freshness = T.credits.ended(to)
+			end
 			local spent, grant = util.finite(record.spent_usd), util.finite(record.grant_usd)
 			if spent ~= nil and grant ~= nil then
-				fact(T.details.fact.spent, { ui.span(f.money(spent), "mono"), ui.span(" " .. T.of(f.money(grant)), "muted") })
+				local text = f.money(spent)
+				if elapsed or record.state ~= "ok" then
+					text = T.last_reading(text)
+				end
+				fact(T.details.fact.spent, { ui.span(text, "mono"), ui.span(" " .. T.of(f.money(grant)), "muted") })
 			end
 			if type(record.data_as_of) == "string" then
 				fact(T.details.fact.costs, moment(record.data_as_of, f))
@@ -947,10 +1003,10 @@ function M.new(ui: UI): View
 			with(ui.badge(source.state.label, VIEW_TONE[source.state.level]), { key = "status" }),
 			with(ui.kv(facts), { key = "facts" }),
 		}
-		local hint = source.state.hint
-		if source.extra ~= nil then
-			hint = if hint ~= nil then hint .. " " .. source.extra else source.extra
+		if freshness ~= nil then
+			table.insert(children, note("freshness", freshness))
 		end
+		local hint = source.state.hint
 		if hint ~= nil then
 			table.insert(children, note("hint", hint, if needs_attention(source.state) then "warning" else "muted"))
 		end
@@ -1026,7 +1082,7 @@ function M.new(ui: UI): View
 	local function render(payload: Payload, state: PanelState, f: F, opts: RenderOpts): BlockView
 		local balances = balances_of(payload, opts.openrouter)
 		local page: { Node } = { head(payload, f, opts.refreshing) }
-		local loading = payload.updated_at == nil and opts.refreshing
+		local loading = payload.attempted_at == nil and opts.refreshing
 		local cards = if state.tab == "overview" and not loading then cards_of(list(payload.accounts), balances) else nil
 		local show_reset_details = state.show_reset_details == true
 

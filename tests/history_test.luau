@@ -111,7 +111,7 @@ t.test("history: only valid accounts with a fresh reading of their window count"
 	invalid.credits = nil
 	t.eq(
 		record(h, {
-			account("expired", t1, { week(10) }, "token-expired"),
+			account("expired", t1, { week(10) }, "not-logged-in"),
 			invalid,
 			account("unread", nil, { week(10) }),
 			account("early", S - 60, { week(10) }),
@@ -181,6 +181,43 @@ t.test("history: what tern.kv held is checked and copied element by element", fu
 	local capped = history.safe({ schema = 1, tracks = { a = { kind = "week", reset = R, duration = 604800, points = many } } })
 	t.eq(#capped.tracks.a.points, history.SLOTS + 1, "the newest readings")
 	t.eq(capped.tracks.a.points[1].t, S + 100 - history.SLOTS)
+end)
+
+t.test("history: only charts bound to the current source survive a configuration change", function()
+	local now = S + 10 * STEP
+	local current = {
+		["claude:limits"] = string.rep("a", 64),
+		["codex:limits"] = string.rep("b", 64),
+		openrouter = string.rep("c", 64),
+	}
+	local h = history.empty()
+	history.reconcile(h, current)
+	history.record(h, {
+		accounts = { account("claude", now, { week(70) }), account("codex", now, { week(10) }) },
+		balances = { balance(now, 15) },
+	}, now)
+	local restarted = history.safe(h)
+	t.falsy(history.reconcile(restarted, current), "unchanged bindings survive restart")
+	t.truthy(history.series(restarted, "claude", week(70), now))
+	t.truthy(history.balance_series(restarted, "openrouter", now))
+
+	local changed = {
+		["claude:limits"] = string.rep("d", 64),
+		["codex:limits"] = current["codex:limits"],
+		openrouter = string.rep("e", 64),
+	}
+	t.truthy(history.reconcile(restarted, changed))
+	t.eq(history.series(restarted, "claude", week(70), now), nil)
+	t.eq(history.balance_series(restarted, "openrouter", now), nil)
+	t.truthy(history.series(restarted, "codex", week(10), now), "another credential is unaffected")
+	record(restarted, { account("claude", now + STEP, { week(20) }) }, now + STEP)
+	t.eq(restarted.tracks.claude.points, { { t = now + STEP, v = 20 } }, "cannot join readings across logins")
+
+	h.bindings = {}
+	local legacy = history.safe(h)
+	t.truthy(history.reconcile(legacy, current), "unbound legacy charts cannot be attributed")
+	t.eq(history.series(legacy, "claude", week(70), now), nil)
+	t.eq(history.balance_series(legacy, "openrouter", now), nil)
 end)
 
 t.test("history: a series interpolates between readings and ends at now", function()

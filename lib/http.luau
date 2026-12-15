@@ -1,7 +1,7 @@
 --!strict
--- Bounded JSON requests through /usr/bin/curl. The URL, headers and any body
--- go on stdin as a curl config, so credentials never appear in argv. There is
--- no `location` option: curl never follows redirects. HTTPS only, 1 MiB cap.
+-- Bounded JSON GET requests through /usr/bin/curl. The URL and headers go on
+-- stdin as a curl config, so credentials never appear in argv. There is no
+-- `location` option: curl never follows redirects. HTTPS only, 1 MiB cap.
 
 local types = require("./types")
 
@@ -36,11 +36,9 @@ local function quote(s: string): string
 	return '"' .. escaped .. '"'
 end
 
--- The curl config for one request, or nil plus "invalid-header" when the
--- URL, a header or the body holds a control byte, a header name holds ":" or
--- a space, or the body starts with "@" (curl would read a file). A `body`
--- makes the request a POST of exactly that text.
-function http.curl_config(url: string, headers: { Header }, timeout_ms: number, body: string?): (string?, string?)
+-- The curl config for one GET, or nil plus "invalid-header" for a control
+-- byte in the URL or headers, or an empty header name or one with ":" or " ".
+function http.curl_config(url: string, headers: { Header }, timeout_ms: number): (string?, string?)
 	if has_control(url) then
 		return nil, "invalid-header"
 	end
@@ -62,12 +60,6 @@ function http.curl_config(url: string, headers: { Header }, timeout_ms: number, 
 			table.insert(lines, "header = " .. quote(name .. ": " .. value))
 		end
 	end
-	if body ~= nil then
-		if has_control(body) or string.sub(body, 1, 1) == "@" then
-			return nil, "invalid-header"
-		end
-		table.insert(lines, "data-binary = " .. quote(body))
-	end
 	-- Verbatim: `\n` here is curl's own newline escape.
 	table.insert(lines, 'write-out = "\\n%{http_code}"')
 	return table.concat(lines, "\n") .. "\n", nil
@@ -75,15 +67,14 @@ end
 
 -- Calls done(value) with the decoded JSON body (nil for JSON null), or
 -- done(nil, failure) with a failure that never carries the body.
-local function request(
+function http.get_json(
 	deps: Deps,
 	url: string,
 	headers: { Header },
-	body: string?,
 	timeout_ms: number,
 	done: (value: any, failure: HttpFailure?) -> ()
 )
-	local config = http.curl_config(url, headers, timeout_ms, body)
+	local config = http.curl_config(url, headers, timeout_ms)
 	if config == nil then
 		done(nil, { state = "error", reason = "invalid-header" })
 		return
@@ -122,28 +113,6 @@ local function request(
 		end
 		done(value, nil)
 	end)
-end
-
-function http.get_json(
-	deps: Deps,
-	url: string,
-	headers: { Header },
-	timeout_ms: number,
-	done: (value: any, failure: HttpFailure?) -> ()
-)
-	request(deps, url, headers, nil, timeout_ms, done)
-end
-
--- POSTs `body` (sent as is; set its Content-Type in `headers`).
-function http.post_json(
-	deps: Deps,
-	url: string,
-	headers: { Header },
-	body: string,
-	timeout_ms: number,
-	done: (value: any, failure: HttpFailure?) -> ()
-)
-	request(deps, url, headers, body, timeout_ms, done)
 end
 
 return http

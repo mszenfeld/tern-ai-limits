@@ -12,7 +12,6 @@ local fake = {}
 -- A route or process answer whose callback is held until fake.release().
 fake.HANG = table.freeze({ hang = true })
 fake.CURL_ARGV = { "/usr/bin/curl", "-q", "--config", "-" }
-fake.SH_CANONICAL = { "/bin/sh", "-c", 'IFS= read -r d && cd -P -- "$d" && pwd -P' }
 fake.DATA_DIR = "/data"
 
 function fake.key(argv: { string }): string
@@ -21,14 +20,6 @@ end
 
 function fake.secret_argv(name: string): { string }
 	return { "/usr/bin/security", "find-generic-password", "-s", "tern-ai-limits", "-a", name, "-w" }
-end
-
-function fake.claude_argv(service: string): { string }
-	return { "/usr/bin/security", "find-generic-password", "-s", service, "-w" }
-end
-
-function fake.codex_argv(account: string): { string }
-	return { "/usr/bin/security", "find-generic-password", "-s", "Codex Auth", "-a", account, "-w" }
 end
 
 local function set_of(values: any): { [string]: boolean }
@@ -64,30 +55,25 @@ local function unquote(quoted: string): string
 	return table.concat(out)
 end
 
--- The URL, headers (name → value), header list and body of a curl config.
-function fake.parse_config(text: string): (string?, { [string]: string }, { { name: string, value: string } }, string?)
+-- The URL and headers (name → value) of a curl config.
+local function parse_config(text: string): (string?, { [string]: string })
 	local url = nil
-	local body = nil
 	local headers = {}
-	local list = {}
 	for line in string.gmatch(text, "[^\n]+") do
 		local name, quoted = string.match(line, '^([%w%-]+) = (".*")$')
 		if name ~= nil and quoted ~= nil then
 			local value = unquote(quoted)
 			if name == "url" then
 				url = value
-			elseif name == "data-binary" then
-				body = value
 			elseif name == "header" then
 				local header_name, header_value = string.match(value, "^([^:]+): (.*)$")
 				if header_name ~= nil then
 					headers[header_name] = header_value
-					table.insert(list, { name = header_name, value = header_value })
 				end
 			end
 		end
 	end
-	return url, headers, list, body
+	return url, headers
 end
 
 local function auth_of(headers: { [string]: string }): string?
@@ -119,7 +105,8 @@ function fake.json_body(value: any, status: number?): any
 end
 
 -- Fake deps. opts: now, mono, home, platform, env, dirs, files, unreadable,
--- run (argv key → answer), http (list of { url, auth, answer }), claims,
+-- run (argv key → answer), http (list of { url, auth, answer }),
+-- codex (CODEX_HOME → rate limits response or HANG; no entry means logged out),
 -- write_error.
 function fake.deps(opts: any?): any
 	local o = opts or {}
@@ -131,9 +118,9 @@ function fake.deps(opts: any?): any
 	deps.env = o.env or {}
 	deps.answers = o.run or {}
 	deps.routes = o.http or {}
-	deps.claims = o.claims or {}
+	deps.codex = o.codex or {}
 	deps.write_error = o.write_error
-	deps.calls = { run = {}, http = {}, warn = {}, unexpected = {}, read = {} }
+	deps.calls = { run = {}, spawn = {}, http = {}, warn = {}, unexpected = {}, read = {} }
 	deps.timers = {}
 	deps.hung = {}
 
@@ -184,12 +171,6 @@ function fake.deps(opts: any?): any
 	deps.encode_json = function(value: any, pretty: boolean): string
 		return json.encode(value, pretty)
 	end
-	deps.json_array = function(t: { any }): { any }
-		return json.array(t)
-	end
-	deps.jwt_claims = function(token: string): { [string]: any }
-		return deps.claims[token] or {}
-	end
 	deps.sha256_hex = function(s: string): string
 		return serde.hash("sha256", s)
 	end
@@ -205,15 +186,54 @@ function fake.deps(opts: any?): any
 			end,
 		}
 	end
+	deps.spawn = function(argv: { string }, opts: any)
+		local path = opts.env.CODEX_HOME
+		local call = { argv = table.clone(argv), home = path, stopped = false }
+		table.insert(deps.calls.spawn, call)
+		if table.concat(argv, " ") ~= "codex app-server --listen stdio://" then
+			table.insert(deps.calls.unexpected, "spawn " .. table.concat(argv, " "))
+			error("unexpected spawn")
+		end
+		local limits = deps.codex[path]
+		return {
+			stop = function()
+				call.stopped = true
+			end,
+			write = function(_, line)
+				assert(not call.stopped, "write after stop")
+				local request = serde.decode("json", line)
+				local function reply(outcome)
+					opts.stdout(deps.encode_json({ id = request.id, result = outcome }, false) .. "\n")
+				end
+				if request.method == "initialize" then
+					reply({ userAgent = "codex/fake" })
+				elseif request.method == "account/read" then
+					reply({
+						account = if limits ~= nil then { type = "chatgpt", planType = "pro" } else nil,
+						requiresOpenaiAuth = true,
+					})
+				elseif request.method == "account/rateLimits/read" then
+					if limits == fake.HANG then
+						table.insert(deps.hung, { kind = "rpc", done = reply })
+					else
+						reply(limits)
+					end
+				elseif request.method ~= "initialized" then
+					table.insert(deps.calls.unexpected, "rpc " .. tostring(request.method))
+					error("unexpected RPC method")
+				end
+			end,
+		}
+	end
 	deps.run = function(argv: { string }, run_opts: any, done: (any) -> ())
 		local call = { argv = table.clone(argv), stdin = run_opts.stdin, timeout_ms = run_opts.timeout_ms }
 		table.insert(deps.calls.run, call)
 		local key = fake.key(argv)
 		if key == fake.key(fake.CURL_ARGV) then
-			local url, headers, _, body = fake.parse_config(run_opts.stdin or "")
+			local url, headers = parse_config(run_opts.stdin or "")
 			table.insert(
 				deps.calls.http,
-				{ url = url, headers = headers, body = body, config = run_opts.stdin, timeout_ms = run_opts.timeout_ms }
+				{ url = url, headers = headers, config = run_opts.stdin, timeout_ms = run_opts.timeout_ms }
 			)
 			local auth = auth_of(headers)
 			local best = nil
@@ -230,7 +250,7 @@ function fake.deps(opts: any?): any
 			end
 			local answer = best.answer
 			if type(answer) == "function" then
-				answer = answer(url, headers, body)
+				answer = answer(url, headers)
 			end
 			if answer == fake.HANG then
 				table.insert(deps.hung, { kind = "http", argv = call.argv, done = done })
@@ -309,12 +329,14 @@ function fake.pending_timers(deps: any): number
 	return count
 end
 
--- Delivers a held answer: an HTTP route answer for curl, else a RunResult.
+-- Delivers a held HTTP reply, local RPC result, or RunResult.
 function fake.release(deps: any, index: number, answer: any)
 	local held = deps.hung[index]
 	assert(held ~= nil, "no held callback " .. index)
 	if held.kind == "http" then
 		held.done(fake.curl_result(answer))
+	elseif held.kind == "rpc" then
+		held.done(answer)
 	else
 		held.done({ status = answer.status or 0, stdout = answer.stdout or "", timed_out = answer.timed_out == true })
 	end

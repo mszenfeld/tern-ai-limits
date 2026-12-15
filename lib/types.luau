@@ -8,6 +8,18 @@ export type RunResult = { status: number, stdout: string, timed_out: boolean }
 
 export type RunOptions = { timeout_ms: number, stdin: string? }
 
+export type ChildHandle = {
+	write: (self: ChildHandle, data: string) -> (),
+	stop: (self: ChildHandle) -> (),
+}
+
+export type SpawnOptions = {
+	env: { [string]: string },
+	cwd: string?,
+	stdout: (chunk: string) -> (),
+	exit: (status: number) -> (),
+}
+
 export type TimerHandle = { cancel: (any) -> () }
 
 -- Every effect the pure modules need. `lib/deps.luau` implements it with
@@ -27,10 +39,9 @@ export type Deps = {
 	write_file: (path: string, text: string) -> string?,
 	decode_json: (text: string) -> (boolean, any),
 	encode_json: (value: any, pretty: boolean) -> string,
-	json_array: (t: { any }) -> { any },
-	jwt_claims: (token: string) -> { [string]: any },
 	sha256_hex: (s: string) -> string,
 	run: (argv: { string }, opts: RunOptions, done: (RunResult) -> ()) -> (),
+	spawn: (argv: { string }, opts: SpawnOptions) -> ChildHandle?,
 	after: (ms: number, fn: () -> ()) -> TimerHandle,
 	-- Diagnostics without secrets or paths (tern.log.warn in the plugin).
 	warn: (message: string) -> (),
@@ -51,6 +62,7 @@ export type AccountSpec = {
 	label: string,
 	config_dir: string?,
 	codex_home: string?,
+	codex_bin: string?,
 	credits: Credits?,
 }
 
@@ -84,13 +96,14 @@ export type SourceResult = {
 	state: string,
 	reason: string?,
 	http_status: number?,
+	observed_at: number?, -- Source observation time when a refresh reads an existing snapshot.
 	data: { [string]: any },
 }
 
 export type HttpFailure = { state: string, status: number?, reason: string? }
 
--- Hermes K5: { schema = 1, updated_at = iso?, sources = { [key] = record } }
-export type Cache = { schema: number, updated_at: string?, sources: { [string]: { [string]: any } } }
+-- Display records by source key, each bound to the configuration it was read with.
+export type Cache = { schema: number, sources: { [string]: { [string]: any } } }
 
 -- Engine persistence port.
 export type Store = {

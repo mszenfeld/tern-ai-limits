@@ -8,6 +8,7 @@ local config = require("./config")
 local due = require("./due")
 local payload_mod = require("./payload")
 local result = require("./result")
+local secrets = require("./secrets")
 local types = require("./types")
 local util = require("./util")
 local claude = require("./sources/claude")
@@ -33,6 +34,7 @@ export type Engine = {
 	store: Store,
 	settings: Settings,
 	cache: Cache,
+	bindings: { [string]: string },
 	payload: Payload,
 	refreshing: boolean,
 	openrouter_available: boolean,
@@ -47,7 +49,7 @@ export type Engine = {
 }
 
 local REFRESH_BUDGET_MS = 25000
-local HTTP_TIMEOUT_MS = 10000
+local SOURCE_TIMEOUT_MS = 10000
 local STORAGE_ERROR = "storage-error"
 
 -- Every valid account gets a limits and a credits job; OpenRouter is planned
@@ -67,8 +69,65 @@ local function plan(settings: Settings): { Job }
 	return jobs
 end
 
+-- Bind display data to its credential configuration, not to its label or poll
+-- interval. Hash the inputs in memory; never persist a credential path or value.
+local function binding(deps: Deps, job: Job, settings: Settings): string
+	local parts = { job.vendor, job.kind, deps.platform }
+	if job.kind == "balance" then
+		local ref = (settings.keys or {})[openrouter.KEY_NAME]
+		for _, part in secrets.argv(openrouter.KEY_NAME, ref) do
+			table.insert(parts, part)
+		end
+	else
+		local spec = job.spec :: AccountSpec
+		if job.kind == "costs" then
+			local configured = spec.credits
+			if configured ~= nil then
+				table.insert(parts, tostring(configured.grant_usd))
+				table.insert(parts, tostring(configured.cycle_day))
+				table.insert(parts, configured.key_name)
+				for _, part in secrets.argv(configured.key_name, configured.keychain) do
+					table.insert(parts, part)
+				end
+			end
+		elseif spec.vendor == "claude" then
+			table.insert(parts, "statusline-v1")
+			table.insert(parts, claude.directory(deps, spec.config_dir))
+		else
+			table.insert(parts, "app-server-v1")
+			table.insert(parts, codex.directory(deps, spec.codex_home) or "")
+			if spec.codex_bin ~= nil then
+				table.insert(parts, spec.codex_bin)
+			end
+		end
+	end
+	return deps.sha256_hex(deps.encode_json(parts, false))
+end
+
+-- Discard unbound legacy data, removed sources and changes of credential
+-- configuration before publishing or deciding which sources are due.
+local function bind_cache(self: Engine, jobs: { Job }): boolean
+	local bindings: { [string]: string } = {}
+	for _, job in jobs do
+		bindings[job.key] = binding(self.deps, job, self.settings)
+	end
+	if bindings.openrouter ~= self.bindings.openrouter then
+		self.last_probe = nil
+		self.openrouter_available = false
+	end
+	self.bindings = bindings
+	local pruned = false
+	for key, record in self.cache.sources do
+		if bindings[key] == nil or record.binding ~= bindings[key] then
+			self.cache.sources[key] = nil
+			pruned = true
+		end
+	end
+	return pruned
+end
+
 local CARRY_REASONS = { http = true, ["rate-limited"] = true, network = true }
-local FETCHED_STATES = { ok = true, ["no-session"] = true, ["not-configured"] = true }
+local FETCHED_STATES = { ok = true, ["no-session"] = true }
 
 -- The record for a finished attempt. A transient failure keeps the previous
 -- successful data and fetch time; other failures clear prior data.
@@ -91,7 +150,7 @@ local function merge(job: Job, previous: { [string]: any }?, outcome: SourceResu
 	end
 	local fetched_at = if carry and previous ~= nil then previous.fetched_at else nil
 	if FETCHED_STATES[outcome.state] then
-		fetched_at = attempted_at
+		fetched_at = if outcome.observed_at ~= nil then util.iso_utc(outcome.observed_at) else attempted_at
 	end
 	record.vendor = job.vendor
 	record.state = outcome.state
@@ -168,13 +227,13 @@ local function publish(self: Engine)
 	end
 end
 
--- The current settings; a raising store counts as an unusable config.json.
+-- The current settings; a raising store counts as an unreadable config.json.
 local function load_settings(self: Engine): Settings
 	local ok, loaded = pcall(self.store.load_settings)
 	if ok and type(loaded) == "table" then
 		return loaded
 	end
-	return config.failed()
+	return config.failed("config-unreadable")
 end
 
 -- The stored cache, or nil when the store failed (its error text is dropped).
@@ -207,17 +266,9 @@ local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: n
 			return true
 		end
 		local floor = if mode == "force" then due.REFRESH_FLOOR_S else settings.intervals.balance
-		return now - last_probe >= floor
+		return due.attempt_is_due(last_probe, now, floor)
 	end
-	if due.record_is_due(job.kind, job.vendor, record, settings.intervals, now, mode) then
-		return true
-	end
-	-- A credits block added or removed since the last attempt.
-	if job.kind == "costs" and record ~= nil and job.spec ~= nil then
-		local configured = (job.spec :: AccountSpec).credits ~= nil
-		return configured == (record.state == "not-configured")
-	end
-	return false
+	return due.record_is_due(job.kind, job.vendor, record, settings.intervals, now, mode)
 end
 
 local function refresh(self: Engine, mode: RefreshMode)
@@ -244,19 +295,9 @@ local function refresh(self: Engine, mode: RefreshMode)
 
 	local now = deps.now()
 	local jobs = plan(self.settings)
-	local planned: { [string]: string } = {}
-	for _, job in jobs do
-		planned[job.key] = job.vendor
-	end
-	local sources: { [string]: { [string]: any } } = {}
-	local pruned = false
-	for key, record in self.cache.sources do
-		if planned[key] ~= nil and record.vendor == planned[key] then
-			sources[key] = record
-		else
-			pruned = true
-		end
-	end
+	local pruned = bind_cache(self, jobs)
+	local current = self.cache
+	local sources = current.sources
 
 	local due_jobs: { Job } = {}
 	for _, job in jobs do
@@ -267,7 +308,7 @@ local function refresh(self: Engine, mode: RefreshMode)
 
 	if #due_jobs == 0 then
 		if pruned or self.unsaved then
-			save(self, { schema = 1, updated_at = self.cache.updated_at, sources = sources })
+			save(self, current)
 		end
 		self:publish()
 		return
@@ -284,7 +325,6 @@ local function refresh(self: Engine, mode: RefreshMode)
 	local finished = false
 	local auto_openrouter = self.settings.openrouter == nil
 	local openrouter_key = (self.settings.keys or {})[openrouter.KEY_NAME]
-	local previous_updated_at = self.cache.updated_at
 	local timer: types.TimerHandle? = nil
 
 	local function alive(): boolean
@@ -300,7 +340,6 @@ local function refresh(self: Engine, mode: RefreshMode)
 			pcall(timer.cancel, timer)
 		end
 		local ok = pcall(function()
-			local merged = false
 			for _, job in due_jobs do
 				local outcome = results[job.key] or result.make("timeout")
 				if job.kind == "balance" then
@@ -312,14 +351,11 @@ local function refresh(self: Engine, mode: RefreshMode)
 					end
 					self.openrouter_available = outcome.reason ~= "openrouter-key-missing"
 				end
-				sources[job.key] = merge(job, sources[job.key], outcome, attempted_at)
-				merged = true
+				local record = merge(job, sources[job.key], outcome, attempted_at)
+				record.binding = self.bindings[job.key]
+				sources[job.key] = record
 			end
-			save(self, {
-				schema = 1,
-				updated_at = if merged then attempted_at else previous_updated_at,
-				sources = sources,
-			})
+			save(self, current)
 		end)
 		if not ok then
 			deps.warn("ai-limits: refresh results not merged")
@@ -359,7 +395,7 @@ local function refresh(self: Engine, mode: RefreshMode)
 			end)
 		end
 
-		local timeout_ms = math.floor(math.min(HTTP_TIMEOUT_MS, deadline - deps.monotonic_ms()))
+		local timeout_ms = math.floor(math.min(SOURCE_TIMEOUT_MS, deadline - deps.monotonic_ms()))
 		if timeout_ms <= 0 then
 			done(result.make("timeout"))
 		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive) then
@@ -374,6 +410,7 @@ local function new(deps: Deps, store: Store): Engine
 		store = store,
 		settings = nil :: any,
 		cache = cache_mod.empty(),
+		bindings = {},
 		payload = {},
 		refreshing = false,
 		openrouter_available = false,
@@ -393,6 +430,9 @@ local function new(deps: Deps, store: Store): Engine
 	else
 		self.cache = loaded
 	end
+	if not self.settings.failed then
+		bind_cache(self, plan(self.settings))
+	end
 	self.payload = build_payload(self) or {}
 	return self
 end
@@ -402,5 +442,4 @@ return {
 	plan = plan,
 	merge = merge,
 	REFRESH_BUDGET_MS = REFRESH_BUDGET_MS,
-	HTTP_TIMEOUT_MS = HTTP_TIMEOUT_MS,
 }

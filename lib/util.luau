@@ -163,6 +163,17 @@ function util.parse_iso(s: any): number?
 	return util.days_from_civil(year, month, day) * 86400 + seconds
 end
 
+-- A reading with no known deadline stays usable until its next poll.
+function util.has_elapsed(value: any, now: number): boolean
+	local deadline = util.parse_iso(value)
+	return deadline ~= nil and deadline <= now
+end
+
+-- Only a SHA-256 digest, never the configuration it was derived from.
+function util.is_binding(value: any): boolean
+	return type(value) == "string" and #value == 64 and string.match(value, "^[0-9a-f]+$") ~= nil
+end
+
 -- YYYY-MM-DDTHH:MM:SSZ, flooring to whole seconds.
 function util.iso_utc(t: number): string
 	local whole = math.floor(t)

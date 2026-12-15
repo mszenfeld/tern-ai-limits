@@ -1,4 +1,4 @@
--- curl transport and the four sources (plan step 4, R1 argv, R2).
+-- curl transport, API costs, and the OpenRouter balance.
 
 local serde = require("@lune/serde")
 local t = require("./support/t")
@@ -6,20 +6,12 @@ local fake = require("./support/fake")
 local fixture = require("./support/fixture")
 local http = require("../lib/http")
 local util = require("../lib/util")
-local claude = require("../lib/sources/claude")
-local codex = require("../lib/sources/codex")
 local costs = require("../lib/sources/costs")
 local openrouter = require("../lib/sources/openrouter")
 
-local HOME = "/home/test"
 local NOW = fixture.NOW
-local CLAUDE_FILE = HOME .. "/.claude/.credentials.json"
-local CODEX_FILE = HOME .. "/.codex/auth.json"
 local ANTHROPIC_BASE = fixture.ANTHROPIC_COST_URL .. "?starting_at=2026-10-10T00:00:00Z&limit=1000"
 local OPENAI_BASE = "https://api.openai.com/v1/organization/costs?start_time=1791590400&bucket_width=1d&limit=31"
-
-local CLAUDE_SPEC = { kind = "account", id = "claude", vendor = "claude", label = "Main" }
-local CODEX_SPEC = { kind = "account", id = "codex", vendor = "codex", label = "Main" }
 
 local function credits_spec(vendor: string, cycle_day: number?): any
 	return {
@@ -33,39 +25,6 @@ local function credits_spec(vendor: string, cycle_day: number?): any
 			key_name = if vendor == "claude" then "AI_LIMITS_ANTHROPIC_ADMIN_KEY" else "AI_LIMITS_OPENAI_ADMIN_KEY",
 		},
 	}
-end
-
-local function claude_deps(token: string?): any
-	return fake.deps({
-		now = NOW,
-		files = {
-			[CLAUDE_FILE] = serde.encode("json", {
-				claudeAiOauth = {
-					accessToken = token or "tok-claude-main",
-					expiresAt = (NOW + 3600) * 1000,
-					subscriptionType = "max",
-					rateLimitTier = "default_claude_max_20x",
-				},
-			}),
-		},
-	})
-end
-
-local CODEX_TOKEN = "jwt-codex-main"
-
-local function codex_deps(account_id: string?): any
-	return fake.deps({
-		now = NOW,
-		files = {
-			[CODEX_FILE] = serde.encode("json", { tokens = { access_token = CODEX_TOKEN, account_id = account_id or "acct-test" } }),
-		},
-		claims = {
-			[CODEX_TOKEN] = {
-				exp = NOW + 3600,
-				["https://api.openai.com/auth"] = { chatgpt_plan_type = "plus", chatgpt_data_residency = "eu" },
-			},
-		},
-	})
 end
 
 local function keyed_deps(keys: { [string]: string }?, now: number?): any
@@ -85,18 +44,6 @@ local function capture(start: ((any) -> ()) -> ()): any
 		out = r
 	end)
 	return out
-end
-
-local function fetch_claude(deps: any): any
-	return capture(function(done)
-		claude.fetch(deps, CLAUDE_SPEC :: any, 3500, done)
-	end)
-end
-
-local function fetch_codex(deps: any): any
-	return capture(function(done)
-		codex.fetch(deps, CODEX_SPEC :: any, 4000, done)
-	end)
 end
 
 local function fetch_credits(deps: any, spec: any, now: number?): any
@@ -170,11 +117,6 @@ t.test("http: requests run exactly /usr/bin/curl -q --config - with the URL on s
 end)
 
 t.test("http: redirects are never followed (Authorization and x-api-key)", function()
-	local deps = claude_deps()
-	fake.route(deps, claude.URL, "Bearer tok-claude-main", { status = 302, body = "" })
-	t.eq(fetch_claude(deps), { state = "error", reason = "http", http_status = 302, data = {} })
-	t.eq(#deps.calls.http, 1)
-
 	local keyed = keyed_deps()
 	fake.route(keyed, fixture.ANTHROPIC_COST_URL, "admin-ant-test", { status = 302, body = "" })
 	local result = fetch_credits(keyed, credits_spec("claude"))
@@ -227,234 +169,11 @@ t.test("http: control bytes in a URL or header start no process (R2)", function(
 		t.eq({ http.curl_config("https://x.test/", { header }, 1000) }, { nil, "invalid-header" }, header.name)
 	end
 
-	local deps = claude_deps("a\nb")
-	t.eq(fetch_claude(deps), { state = "error", reason = "invalid-header", data = {} })
+	local deps = keyed_deps({ AI_LIMITS_ANTHROPIC_ADMIN_KEY = "a\nb" })
+	local result = fetch_credits(deps, credits_spec("claude"))
+	t.eq(result.reason, "invalid-header")
 	t.eq(fake.count_runs(deps, "/usr/bin/curl"), 0)
-
-	local codex_bad = codex_deps("acct\r1")
-	t.eq(fetch_codex(codex_bad), { state = "error", reason = "invalid-header", data = {} })
-	t.eq(fake.count_runs(codex_bad, "/usr/bin/curl"), 0)
-	t.eq(#codex_bad.calls.warn, 0, "nothing logged")
-end)
-
--- Claude (port of tests/test_claude.py)
-
-t.test("claude: Max without a session keeps scoped 1% and the extra currency", function()
-	local deps = claude_deps()
-	fake.route(deps, claude.URL, "Bearer tok-claude-main", { status = 200, body = fixture.text("claude_usage_max.json") })
-	local result = fetch_claude(deps)
-	t.eq(result.state, "no-session")
-	t.eq(result.data, {
-		plan = "Max 20x",
-		store = "file",
-		windows = {
-			{ kind = "week", used_pct = 89.0, reset_at = "2026-11-04T17:59:00Z" },
-			{ kind = "week", model = "Fable", used_pct = 1.0, reset_at = "2026-11-04T17:59:00Z" },
-		},
-		extra_usage = { used = 0.0, limit = 10.0, currency = "EUR" },
-		ignored_fields = { "seven_day_cobalt" },
-	})
-	t.eq(#deps.calls.http, 1)
-	t.eq(deps.calls.http[1].url, claude.URL)
-	t.eq(deps.calls.http[1].headers, {
-		Authorization = "Bearer tok-claude-main",
-		Accept = "application/json",
-		["anthropic-beta"] = "oauth-2025-04-20",
-	})
-	t.eq(deps.calls.http[1].timeout_ms, 3500 + 2000)
-	t.truthy(has(deps.calls.http[1].config, 'max-time = "3.500"'))
-end)
-
-t.test("claude: session and enterprise responses", function()
-	for _, case in { { "claude_usage_session.json", "ok", 2, {} }, { "claude_usage_enterprise.json", "ok", 0, { "spend_limit" } } } do
-		local deps = claude_deps()
-		fake.route(deps, claude.URL, "Bearer tok-claude-main", { status = 200, body = fixture.text(case[1]) })
-		local result = fetch_claude(deps)
-		t.eq({ result.state, #result.data.windows }, { case[2], case[3] }, case[1])
-		t.eq(result.data.ignored_fields, case[4], case[1])
-	end
-end)
-
-t.test("claude: HTTP failures, logins and response shapes", function()
-	local cases = {
-		{ { status = 401, body = "" }, { "token-expired", nil, 401 } },
-		{ { status = 403, body = "" }, { "token-expired", nil, 403 } },
-		{ { status = 429, body = "" }, { "error", "rate-limited", 429 } },
-		{ { curl_exit = 28 }, { "timeout", nil, nil } },
-		{ { curl_exit = 7 }, { "error", "network", nil } },
-		{ { status = 200, body = "[1]" }, { "error", "bad-response", nil } },
-		{ { status = 200, body = "null" }, { "error", "bad-response", nil } },
-	}
-	for index, case in cases do
-		local deps = claude_deps()
-		fake.route(deps, claude.URL, "Bearer tok-claude-main", case[1])
-		local result = fetch_claude(deps)
-		t.eq({ result.state, result.reason, result.http_status }, case[2], "case " .. index)
-		t.eq(result.data, {}, "case " .. index)
-	end
-	local expired = claude_deps()
-	expired.files[CLAUDE_FILE] = serde.encode("json", { claudeAiOauth = { accessToken = "x", expiresAt = (NOW - 1) * 1000 } })
-	t.eq(fetch_claude(expired).state, "token-expired")
-	expired.files[CLAUDE_FILE] = nil
-	t.eq(fetch_claude(expired).state, "not-logged-in")
-	t.eq(#expired.calls.http, 0)
-end)
-
-t.test("claude: fixed order, case-insensitive dedup and scope fallbacks", function()
-	local parsed = claude.parse_usage(serde.decode(
-		"json",
-		[[{
-			"five_hour": {"utilization": 12.34},
-			"seven_day": {"utilization": 45},
-			"seven_day_opus": {"utilization": 56},
-			"seven_day_sonnet": {"utilization": 67},
-			"limits": [
-				{"kind": "session", "percent": 99},
-				{"kind": "weekly_all", "percent": 99},
-				{"kind": "weekly_scoped", "percent": 99, "scope": {"model": {"display_name": "opus"}}},
-				{"kind": "weekly_scoped", "percent": 2, "scope": {"model": {"id": "model-id"}}},
-				{"kind": "weekly_scoped", "percent": 3, "scope": {"surface": "surface"}},
-				{"kind": "weekly_scoped", "percent": 4},
-				{"kind": "unknown", "percent": 5},
-				null
-			]
-		}]]
-	))
-	t.truthy(parsed.has_session)
-	local summary = {}
-	for _, window in parsed.windows do
-		table.insert(summary, { window.kind, window.model or "-", window.used_pct })
-	end
-	t.eq(summary, {
-		{ "session", "-", 12.3 },
-		{ "week", "-", 45.0 },
-		{ "week", "Opus", 56.0 },
-		{ "week", "Sonnet", 67.0 },
-		{ "week", "model-id", 2.0 },
-		{ "week", "surface", 3.0 },
-	})
-	t.truthy(claude.parse_usage({ limits = { { kind = "session", percent = 0 }, { kind = "weekly_all", percent = 10 } } }).has_session)
-end)
-
-t.test("claude: percent validation, clamping and extra usage", function()
-	for _, case in { { -5, 0.0 }, { 101, 100.0 }, { 1.0, 1.0 }, { true, nil }, { "22", nil }, { 0 / 0, nil }, { math.huge, nil } } do
-		local parsed = claude.parse_usage({ five_hour = { utilization = case[1] } })
-		t.eq(parsed.windows[1] and parsed.windows[1].used_pct, case[2], tostring(case[1]))
-	end
-	local parsed = claude.parse_usage({
-		extra_usage = { is_enabled = true, used_credits = 1.236, monthly_limit = 10 },
-		z = { 1 },
-		a = { anything = 1 },
-		empty = {},
-		text = "ignored",
-	})
-	t.eq(parsed.extra_usage, { used = 1.24, limit = 10.0, currency = "USD" })
-	t.eq(parsed.ignored_fields, { "a", "z" })
-	for _, extra in {
-		{ is_enabled = false, used_credits = 1, monthly_limit = 10 },
-		{ is_enabled = true, used_credits = true, monthly_limit = 10 },
-		{ is_enabled = true, used_credits = 1, monthly_limit = "10" },
-	} do
-		t.eq(claude.parse_usage({ extra_usage = extra }).extra_usage, nil)
-	end
-	for _, case in { { 5, "USD" }, { {}, "USD" }, { "", "USD" }, { " \t", "USD" }, { "EUR", "EUR" }, { "credits", "credits" } } do
-		local usage = claude.parse_usage({
-			extra_usage = { is_enabled = true, used_credits = 1.5, monthly_limit = 10, currency = case[1] },
-		})
-		t.eq(usage.extra_usage, { used = 1.5, limit = 10.0, currency = case[2] })
-	end
-end)
-
--- Codex (port of tests/test_codex.py)
-
-t.test("codex: weekly primary uses duration, the response plan and routing headers", function()
-	local deps = codex_deps()
-	fake.route(deps, codex.URL, "Bearer " .. CODEX_TOKEN, { status = 200, body = fixture.text("codex_usage_weekly.json") })
-	local result = fetch_codex(deps)
-	t.eq(result.state, "ok")
-	t.eq(result.data, {
-		plan = "Pro",
-		store = "file",
-		banked_resets = 2,
-		windows = { { kind = "week", used_pct = 22.0, reset_at = "2026-11-08T11:50:00Z" } },
-		ignored_fields = {},
-	})
-	t.eq(deps.calls.http[1].headers, {
-		Authorization = "Bearer " .. CODEX_TOKEN,
-		Accept = "application/json",
-		["ChatGPT-Account-ID"] = "acct-test",
-		["x-openai-internal-codex-residency"] = "eu",
-	})
-end)
-
-t.test("codex: positional windows, relative resets and arbitrary durations", function()
-	local positional = codex.parse_usage({
-		rate_limit = {
-			primary_window = { used_percent = 1, reset_after_seconds = 60 },
-			secondary_window = { used_percent = 20 },
-		},
-	}, NOW)
-	t.eq(positional.windows, {
-		{ kind = "session", used_pct = 1.0, reset_at = "2026-11-02T13:50:00Z" },
-		{ kind = "week", used_pct = 20.0 },
-	})
-	local parsed = codex.parse_usage(serde.decode(
-		"json",
-		[[{
-			"additional_rate_limits": [
-				{"limit_name": "Fable", "rate_limit": {
-					"primary_window": {"used_percent": 12.34, "limit_window_seconds": 18000, "reset_at": 0},
-					"secondary_window": {"used_percent": 200, "limit_window_seconds": 7200}
-				}},
-				null
-			],
-			"credits": {"has_credits": true, "balance": "12.345", "unlimited": false},
-			"rate_limit_reset_credits": {"available_count": "3"}
-		}]]
-	), NOW)
-	t.eq(parsed.windows, {
-		{ kind = "session", model = "Fable", used_pct = 12.3, reset_at = "1970-01-01T00:00:00Z" },
-		{ kind = "window", model = "Fable", seconds = 7200, used_pct = 100.0 },
-	})
-	t.eq(parsed.banked_resets, 3)
-	t.eq(parsed.codex_credits, { balance = 12.35, unlimited = false })
-	t.eq(codex.parse_usage({ rate_limit_reset_credits = { available_count = -2.7 } }, NOW).banked_resets, -2)
-	t.eq(codex.parse_usage({ rate_limit = { primary_window = { used_percent = 5, reset_at = 1e20 } } }, NOW).windows[1].reset_at, nil)
-end)
-
-t.test("codex: bad optional values do not crash", function()
-	for _, value in { true, "12", 0 / 0, math.huge } do
-		local parsed = codex.parse_usage({
-			rate_limit = { primary_window = { used_percent = value } },
-			rate_limit_reset_credits = { available_count = "bad" },
-			credits = { has_credits = true, balance = "inf" },
-		}, NOW)
-		t.eq(parsed.windows, {})
-		t.eq(parsed.banked_resets, nil)
-		t.eq(parsed.codex_credits, { unlimited = false })
-	end
-	t.eq(codex.parse_usage({}, NOW).windows, {})
-end)
-
-t.test("codex: plan fallback, failures and expired logins", function()
-	local deps = codex_deps()
-	json_route(deps, codex.URL, "Bearer " .. CODEX_TOKEN, { other = 1 })
-	t.eq(fetch_codex(deps).data.plan, "Plus")
-	for _, case in {
-		{ { status = 401, body = "" }, { "token-expired", nil, 401 } },
-		{ { status = 403, body = "" }, { "token-expired", nil, 403 } },
-		{ { status = 429, body = "" }, { "error", "rate-limited", 429 } },
-		{ { curl_exit = 28 }, { "timeout", nil, nil } },
-		{ { status = 200, body = "null" }, { "error", "bad-response", nil } },
-	} do
-		fake.route(deps, codex.URL, "Bearer " .. CODEX_TOKEN, case[1])
-		local result = fetch_codex(deps)
-		t.eq({ result.state, result.reason, result.http_status }, case[2])
-	end
-	local expired = codex_deps()
-	expired.claims[CODEX_TOKEN] = { exp = NOW - 1 }
-	t.eq(fetch_codex(expired).state, "token-expired")
-	t.eq(#expired.calls.http, 0)
+	t.eq(#deps.calls.warn, 0, "nothing logged")
 end)
 
 -- Costs (port of tests/test_costs.py)
@@ -532,7 +251,8 @@ t.test("costs: missing keys, unconfigured credits and Keychain failures", functi
 	t.eq(#deps.calls.http, 0)
 
 	local unconfigured = fake.deps({ platform = "macos" })
-	t.eq(fetch_credits(unconfigured, CLAUDE_SPEC), { state = "not-configured", data = { provider = "anthropic" } })
+	local account = { kind = "account", id = "claude", vendor = "claude", label = "Main" }
+	t.eq(fetch_credits(unconfigured, account), { state = "not-configured", data = { provider = "anthropic" } })
 	t.eq(#unconfigured.calls.run, 0, "no secret lookup")
 
 	local denied = fake.deps({ platform = "macos" })

@@ -40,16 +40,21 @@ local function row(label: string?, text: string, level: format.Level): WidgetCar
 	}
 end
 
--- The window with the least left; ties go to the earliest reset, a window
--- without a reset time last.
-local function tightest(windows: { any }): (any, number?)
+-- The current window with the least left; ties go to the earliest reset, a
+-- window without a reset time last. Also reports when every window elapsed.
+local function tightest(windows: { any }, now: number): (any, number?, boolean)
 	local best: any = nil
 	local best_pct: number? = nil
 	local best_reset: number? = nil
+	local all_elapsed = #windows > 0
 	for _, window in windows do
+		local reset = util.parse_iso(window.reset_at)
+		if reset ~= nil and reset <= now then
+			continue
+		end
+		all_elapsed = false
 		local pct = util.finite(window.remaining_pct)
 		if pct ~= nil then
-			local reset = if type(window.reset_at) == "string" then util.parse_iso(window.reset_at) else nil
 			local better = best_pct == nil
 				or pct < best_pct
 				or (pct == best_pct and reset ~= nil and (best_reset == nil or reset < best_reset))
@@ -58,7 +63,7 @@ local function tightest(windows: { any }): (any, number?)
 			end
 		end
 	end
-	return best, best_pct
+	return best, best_pct, all_elapsed
 end
 
 local function find(payload: Payload, id: string): any
@@ -72,9 +77,10 @@ end
 
 -- The hover card: the session and window rows, the API credits and the
 -- limits status, then Updated with its Refresh button, at most 32 rows.
-function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
+local function card(account: any, f: F, waiting: boolean): { WidgetCardRow }
 	local limits = if type(account.limits) == "table" then account.limits else {}
 	local windows = list(limits.windows)
+	local current_limits = limits.state == "ok" or limits.state == "no-session"
 
 	local session: WidgetCardRow? = nil
 	if limits.state == "no-session" then
@@ -87,15 +93,21 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 		local state = format.state_text(credits, "credits", account.vendor)
 		local remaining, grant = util.finite(credits.remaining_usd), util.finite(credits.grant_usd)
 		if remaining ~= nil and grant ~= nil then
+			local elapsed = util.has_elapsed(credits.cycle_end, f.now)
+			local current = credits.state == "ok" and not elapsed
 			local text = T.credits.value(f.money(remaining), f.money(grant))
-			local cycle = f.cycle(credits.cycle_end)
-			if cycle ~= nil then
-				text ..= " · " .. T.credits.expires(cycle)
+			if not current then
+				text = T.last_reading(text)
 			end
-			local level: format.Level = if grant > 0 then format.level(math.min(1, remaining / grant) * 100) else "muted"
+			if current or elapsed then
+				local cycle = f.cycle(credits.cycle_end)
+				if cycle ~= nil then
+					text ..= " · " .. (if elapsed then T.credits.ended(cycle) else T.credits.expires(cycle))
+				end
+			end
+			local level: format.Level = if current and grant > 0 then format.level(math.min(1, remaining / grant) * 100) else "muted"
 			if credits.state ~= "ok" then
 				text ..= " · " .. state.label
-				level = state.level
 			end
 			credits_row = row(T.credits.row, text, level)
 		else
@@ -104,7 +116,9 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 	end
 
 	local status: WidgetCardRow? = nil
-	if limits.state ~= "ok" and limits.state ~= "no-session" then
+	if waiting then
+		status = row(T.widget.status, T.limits.awaiting_reading, "muted")
+	elseif not current_limits then
 		local state = format.state_text(limits, "limits", account.vendor)
 		status = row(T.widget.status, state.label, state.level)
 	end
@@ -120,11 +134,20 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 		local window = windows[i]
 		local pct = util.finite(window.remaining_pct)
 		local text = if pct ~= nil then T.pct_left(pct) else T.no_session
-		local suffix = f.resets_suffix(window.reset_at)
-		if suffix ~= nil then
-			text ..= " · " .. suffix
+		local current = current_limits and not util.has_elapsed(window.reset_at, f.now)
+		if current then
+			local suffix = f.resets_suffix(window.reset_at)
+			if suffix ~= nil then
+				text ..= " · " .. suffix
+			end
+		else
+			text = T.last_reading(text)
+			local reset = f.reset(window.reset_at)
+			if reset ~= nil then
+				text ..= " · " .. T.reset.at .. ": " .. reset
+			end
 		end
-		table.insert(rows, row(format.window_label(window), text, format.level(pct)))
+		table.insert(rows, row(format.window_label(window), text, if current then format.level(pct) else "muted"))
 	end
 	if #windows > shown then
 		table.insert(rows, row(nil, T.widget.more(#windows - shown), "muted"))
@@ -136,11 +159,8 @@ function M.card(payload: Payload, account: any, f: F): { WidgetCardRow }
 		table.insert(rows, status)
 	end
 
-	local since = f.since(payload.updated_at)
-	local updated = if payload.refreshing == true
-		then T.widget.refreshing
-		elseif since ~= nil then T.ago(since)
-		else T.widget.not_read
+	local since = f.since(limits.fetched_at)
+	local updated = if since ~= nil then T.ago(since) else T.widget.not_read
 	table.insert(rows, {
 		id = "refresh",
 		label = T.widget.updated,
@@ -161,13 +181,21 @@ function M.view(payload: Payload, id: string, f: F): WidgetView?
 	local name = format.account_name(account)
 	local limits = if type(account.limits) == "table" then account.limits else {}
 	local view: WidgetView = { text = label .. " —", tone = CHROME_TONE.muted, command = COMMAND }
-	local window, pct = tightest(list(limits.windows))
-	if (limits.state == "ok" or limits.state == "no-session") and window ~= nil and pct ~= nil then
+	local window: any = nil
+	local pct: number? = nil
+	local waiting = false
+	if limits.state == "ok" or limits.state == "no-session" then
+		window, pct, waiting = tightest(list(limits.windows), f.now)
+	end
+	if window ~= nil and pct ~= nil then
 		local whole = math.round(pct)
 		view.text = label .. " " .. tostring(whole) .. "%"
 		view.value = math.clamp(pct / 100, 0, 1)
 		view.tone = CHROME_TONE[format.level(pct)]
 		view.title = T.widget.tip(name, format.window_label(window), whole, f.reset(window.reset_at))
+	elseif waiting then
+		view.text = label .. " · " .. T.limits.awaiting_reading
+		view.title = name .. ": " .. T.limits.awaiting_reading
 	elseif limits.state ~= nil then
 		local state = format.state_text(limits, "limits", account.vendor)
 		view.text = label .. " · " .. state.label
@@ -176,7 +204,7 @@ function M.view(payload: Payload, id: string, f: F): WidgetView?
 	else
 		view.title = name .. ": " .. T.widget.not_read
 	end
-	view.card = M.card(payload, account, f)
+	view.card = card(account, f, waiting)
 	return view
 end
 

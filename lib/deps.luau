@@ -10,8 +10,10 @@ type Deps = types.Deps
 type RunOptions = types.RunOptions
 type RunResult = types.RunResult
 type TimerHandle = types.TimerHandle
+type ChildHandle = types.ChildHandle
 
 local M = {}
+local children: { [Child]: boolean } = {}
 
 local function exists(path: string): boolean
 	local ok, found = pcall(tern.fs.exists, path)
@@ -49,23 +51,6 @@ local function write_file(path: string, text: string): string?
 	return if ok then nil else "unwritable"
 end
 
--- The claims of a JWT's payload segment; {} when the token is malformed.
-local function jwt_claims(token: string): { [string]: any }
-	local parts = string.split(token, ".")
-	if #parts ~= 3 then
-		return {}
-	end
-	local decoded, raw = pcall(tern.base64.decode, parts[2])
-	if not decoded or type(raw) ~= "string" then
-		return {}
-	end
-	local parsed, claims = pcall(tern.json.decode, raw)
-	if parsed and type(claims) == "table" then
-		return claims
-	end
-	return {}
-end
-
 local function run(argv: { string }, opts: RunOptions, done: (RunResult) -> ())
 	local started = pcall(function()
 		tern.process.run(argv, { timeout_ms = opts.timeout_ms, stdin = opts.stdin }, function(result: ProcessResult)
@@ -74,6 +59,70 @@ local function run(argv: { string }, opts: RunOptions, done: (RunResult) -> ())
 	end)
 	if not started then
 		done({ status = -2, stdout = "", timed_out = false })
+	end
+end
+
+local function stop(child: Child)
+	if children[child] then
+		children[child] = nil
+		pcall(function()
+			child:kill("kill")
+		end)
+	end
+end
+
+-- Use the daemon PATH when it finds the CLI, but retain the child's login
+-- PATH: a GUI-launched daemon may not know where the user's shell installs it.
+-- The shell sees a fixed program; arguments are never interpolated into it.
+local LAUNCH = [=[
+if [ -n "$TERN_AI_LIMITS_DAEMON_PATH" ]; then
+	PATH="$TERN_AI_LIMITS_DAEMON_PATH${PATH:+:$PATH}"
+	export PATH
+fi
+exec "$@"
+]=]
+
+local function spawn(argv: { string }, opts: types.SpawnOptions): ChildHandle?
+	local child: Child? = nil
+	local env = opts.env
+	local command = argv
+	if tern.runtime.os ~= "windows" and string.sub(argv[1], 1, 1) ~= "/" then
+		env = table.clone(env)
+		env.TERN_AI_LIMITS_DAEMON_PATH = tern.getenv("PATH") or ""
+		command = { "/bin/sh", "-c", LAUNCH, "ai-limits", table.unpack(argv) }
+	end
+	local spawn_options: SpawnOptions = {
+		cwd = opts.cwd,
+		env = env,
+		split = "chunks",
+		stdout = opts.stdout,
+		stderr = function() end,
+		exit = function(exited)
+			if child ~= nil and children[child] then
+				children[child] = nil
+				opts.exit(exited.status)
+			end
+		end,
+	}
+	local ok, started = pcall(tern.process.spawn, command, spawn_options)
+	if not ok then
+		return nil
+	end
+	child = started
+	children[started] = true
+	return {
+		write = function(_, data)
+			started:write(data)
+		end,
+		stop = function(_)
+			stop(started)
+		end,
+	}
+end
+
+function M.stop_children()
+	for child in children do
+		stop(child)
 	end
 end
 
@@ -115,14 +164,11 @@ function M.real(): Deps
 		encode_json = function(value: any, pretty: boolean): string
 			return tern.json.encode(value, pretty)
 		end,
-		json_array = function(t: { any }): { any }
-			return tern.json.array(t)
-		end,
-		jwt_claims = jwt_claims,
 		sha256_hex = function(s: string): string
 			return tern.sha256(s)
 		end,
 		run = run,
+		spawn = spawn,
 		after = after,
 		warn = function(message: string)
 			tern.log.warn(message)

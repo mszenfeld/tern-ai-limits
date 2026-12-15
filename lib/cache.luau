@@ -17,9 +17,8 @@ local function set(names: { string }): { [string]: boolean }
 	return out
 end
 
-cache.COMMON_FIELDS = set({ "vendor", "state", "reason", "http_status", "attempted_at", "fetched_at" })
-cache.LIMIT_FIELDS =
-	set({ "plan", "store", "windows", "banked_resets", "extra_usage", "codex_credits", "ignored_fields" })
+cache.COMMON_FIELDS = set({ "vendor", "binding", "state", "reason", "http_status", "attempted_at", "fetched_at" })
+cache.LIMIT_FIELDS = set({ "plan", "windows", "banked_resets", "codex_credits" })
 cache.CREDIT_FIELDS = set({
 	"provider",
 	"key_name",
@@ -34,7 +33,6 @@ cache.CREDIT_FIELDS = set({
 })
 cache.BALANCE_FIELDS = set({ "key_name", "key_service", "balance_usd" })
 cache.WINDOW_FIELDS = set({ "kind", "model", "seconds", "used_pct", "reset_at" })
-cache.EXTRA_FIELDS = set({ "used", "limit", "currency" })
 cache.CODEX_CREDIT_FIELDS = set({ "balance", "unlimited" })
 
 -- The data fields a source key may carry, or nil for an unknown key.
@@ -50,7 +48,7 @@ function cache.fields_for(key: string): { [string]: boolean }?
 end
 
 function cache.empty(): Cache
-	return { schema = 1, updated_at = nil, sources = {} }
+	return { schema = 1, sources = {} }
 end
 
 local function pick(record: { [any]: any }, ...: { [string]: boolean }): { [string]: any }
@@ -85,6 +83,9 @@ function cache.safe(raw: any): Cache
 			continue
 		end
 		local safe = pick(record, cache.COMMON_FIELDS, fields)
+		if not util.is_binding(safe.binding) then
+			safe.binding = nil
+		end
 		if safe.windows ~= nil then
 			local windows = safe.windows
 			local kept: { { [string]: any } } = {}
@@ -98,9 +99,6 @@ function cache.safe(raw: any): Cache
 			end
 			safe.windows = kept
 		end
-		if safe.extra_usage ~= nil then
-			safe.extra_usage = if util.is_object(safe.extra_usage) then pick(safe.extra_usage, cache.EXTRA_FIELDS) else nil
-		end
 		if safe.codex_credits ~= nil then
 			safe.codex_credits = if util.is_object(safe.codex_credits)
 				then pick(safe.codex_credits, cache.CODEX_CREDIT_FIELDS)
@@ -108,12 +106,7 @@ function cache.safe(raw: any): Cache
 		end
 		sources[key] = safe
 	end
-	local updated_at = raw.updated_at
-	return {
-		schema = 1,
-		updated_at = if type(updated_at) == "string" then updated_at else nil,
-		sources = sources,
-	}
+	return { schema = 1, sources = sources }
 end
 
 return cache

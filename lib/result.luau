@@ -1,5 +1,5 @@
 --!strict
--- SourceResult constructor: every result carries a `data` table.
+-- Source results with fixed diagnostic codes.
 
 local types = require("./types")
 

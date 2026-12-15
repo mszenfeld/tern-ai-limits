@@ -5,6 +5,7 @@ local t = require("./support/t")
 local fake = require("./support/fake")
 local fixture = require("./support/fixture")
 local settings = require("../lib/settings")
+local secrets = require("../lib/secrets")
 local format = require("../lib/format")
 local costs = require("../lib/sources/costs")
 local openrouter = require("../lib/sources/openrouter")
@@ -47,6 +48,28 @@ local MAPPED = {
 		AI_LIMITS_OPENROUTER_KEY = { service = "api/openrouter", account = "me" },
 	},
 }
+
+t.test("keys: Keychain answers map to a value, nothing or a failure", function()
+	local deps = fake.deps({ platform = "macos" })
+	for _, case in {
+		{ { status = 0, stdout = "value-1\n" }, { value = "value-1" } },
+		{ { status = 0, stdout = "\n" }, {} },
+		{ { status = 44 }, {} },
+		{ { timed_out = true, status = -1 }, { state = "timeout", reason = "keychain-timeout" } },
+		{ { status = 51 }, { state = "no-credentials", reason = "keychain-denied" } },
+		{ { status = -2 }, { state = "no-credentials", reason = "keychain-denied" } },
+	} do
+		fake.on_run(deps, fake.secret_argv("TEST_KEY"), case[1])
+		local outcome = run(function(done)
+			secrets.read(deps, "TEST_KEY", nil, function(value, state, reason)
+				done({ value = value, state = state, reason = reason })
+			end)
+		end)
+		t.eq(outcome, case[2])
+	end
+	t.eq(deps.calls.run[1].timeout_ms, 10000)
+	t.eq(deps.calls.run[1].stdin, nil)
+end)
 
 t.test("keys: config.json names Keychain items for key names", function()
 	local parsed = parse(MAPPED)

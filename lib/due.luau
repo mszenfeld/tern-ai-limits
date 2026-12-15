@@ -22,6 +22,13 @@ function due.interval(intervals: Intervals, kind: string): number
 	return intervals.balance
 end
 
+-- A future attempt timestamp means the wall clock moved back. Allow a new
+-- attempt to establish a timestamp on the current clock.
+function due.attempt_is_due(attempted: number, now: number, interval: number): boolean
+	local elapsed = now - attempted
+	return elapsed < 0 or elapsed >= interval
+end
+
 -- Automatic mode skips Keychain denials and Keychain timeouts until a manual
 -- refresh, so macOS does not prompt again on every tick.
 function due.record_is_due(
@@ -43,7 +50,7 @@ function due.record_is_due(
 		return true
 	end
 	local interval = if mode == "force" then due.REFRESH_FLOOR_S else due.interval(intervals, kind)
-	return now - attempted >= interval
+	return due.attempt_is_due(attempted, now, interval)
 end
 
 return due

@@ -1,9 +1,8 @@
--- Hermes fixtures and the shared synthetic scenario (port of tests/scenario.py).
+-- Shared synthetic scenario for the status payload and its consumers.
 -- Tests run from the repository root.
 
 local fs = require("@lune/fs")
 local serde = require("@lune/serde")
-local creds = require("../../lib/creds")
 local util = require("../../lib/util")
 local fake = require("./fake")
 
@@ -19,23 +18,43 @@ end
 
 fixture.NOW = util.parse_iso("2026-11-02T13:49:00Z") :: number
 fixture.HOME = "/home/test"
-fixture.USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-fixture.WHAM_URL = "https://chatgpt.com/backend-api/wham/usage"
+fixture.CLAUDE_SNAPSHOT = "/ai-limits-status.json"
+fixture.CODEX_HOME = fixture.HOME .. "/codex-main"
 fixture.ANTHROPIC_COST_URL = "https://api.anthropic.com/v1/organizations/analytics/cost"
 fixture.OPENAI_COSTS_URL = "https://api.openai.com/v1/organization/costs?start_time=1793145600&bucket_width=1d&limit=31"
 fixture.OPENROUTER_URL = "https://openrouter.ai/api/v1/credits"
 
--- Six accounts and an OpenRouter balance without external I/O. Returns
--- { deps, store, raw, now, tokens, jwt, keys, sensitive }.
+function fixture.claude_snapshot(observed_at: number, used: number?): string
+	return serde.encode("json", {
+		schema = 1,
+		observed_at = observed_at,
+		seven_day = if used ~= nil then {
+			used_percentage = used,
+			resets_at = util.parse_iso("2026-11-04T17:59:00Z"),
+		} else nil,
+	})
+end
+
+function fixture.codex_limits(): any
+	return {
+		rateLimits = {
+			limitId = "codex",
+			primary = { usedPercent = 22, windowDurationMins = 10080, resetsAt = 1794138600 },
+			credits = { hasCredits = false, unlimited = false },
+			planType = "pro",
+		},
+		rateLimitResetCredits = { availableCount = 2 },
+	}
+end
+
+-- Six accounts and an OpenRouter balance without external I/O.
 function fixture.scenario(): any
 	local now = fixture.NOW
 	local home = fixture.HOME
 	local work = home .. "/claude-work"
 	local enterprise = home .. "/claude-enterprise"
 	local alternate = home .. "/claude-alt"
-	local codex = home .. "/codex-main"
-	local tokens = { "tok-claude-main", "tok-claude-work", "tok-claude-ent", "tok-claude-alt" }
-	local jwt = "jwt-codex"
+	local codex = fixture.CODEX_HOME
 	local keys = {
 		AI_LIMITS_ANTHROPIC_ADMIN_KEY = "admin-ant-test",
 		AI_LIMITS_OPENAI_ADMIN_KEY = "admin-oai-test",
@@ -73,38 +92,14 @@ function fixture.scenario(): any
 		platform = "macos",
 		dirs = { work, enterprise, alternate, codex },
 		files = {
-			[work .. "/.credentials.json"] = serde.encode("json", {
-				claudeAiOauth = { accessToken = tokens[2], expiresAt = (now - 60) * 1000 },
-			}),
-			[codex .. "/auth.json"] = serde.encode("json", { tokens = { access_token = jwt } }),
+			[home .. "/.claude" .. fixture.CLAUDE_SNAPSHOT] = fixture.claude_snapshot(now, 89),
+			[enterprise .. fixture.CLAUDE_SNAPSHOT] = fixture.claude_snapshot(now),
+			[alternate .. fixture.CLAUDE_SNAPSHOT] = "invalid snapshot",
 		},
-		claims = { [jwt] = { exp = now + 86400 } },
+		codex = { [codex] = fixture.codex_limits() },
 	})
 	fake.write_config(deps, raw)
 
-	local logins: { { dir: string?, token: string?, subscription: string? } } = {
-		{ dir = nil, token = tokens[1], subscription = "max" },
-		{ dir = work, token = nil, subscription = nil },
-		{ dir = enterprise, token = tokens[3], subscription = "enterprise" },
-		{ dir = alternate, token = tokens[4], subscription = "max" },
-	}
-	for _, login in logins do
-		local service = creds.claude_keychain_service(deps, login.dir)
-		if login.token == nil then
-			fake.on_run(deps, fake.claude_argv(service), { status = 44, stdout = "" })
-		else
-			local oauth = {
-				accessToken = login.token,
-				expiresAt = (now + 86400) * 1000,
-				subscriptionType = login.subscription,
-				rateLimitTier = if login.subscription == "enterprise" then nil else "default_claude_max_20x",
-			}
-			fake.on_run(deps, fake.claude_argv(service), {
-				status = 0,
-				stdout = serde.encode("json", { claudeAiOauth = oauth }) .. "\n",
-			})
-		end
-	end
 	for name, value in keys do
 		fake.on_run(deps, fake.secret_argv(name), { status = 0, stdout = value .. "\n" })
 	end
@@ -113,10 +108,6 @@ function fixture.scenario(): any
 	local function ok(name: string): any
 		return { status = 200, body = fixture.text(name) }
 	end
-	fake.route(deps, fixture.USAGE_URL, "Bearer " .. tokens[1], ok("claude_usage_max.json"))
-	fake.route(deps, fixture.USAGE_URL, "Bearer " .. tokens[3], ok("claude_usage_enterprise.json"))
-	fake.route(deps, fixture.USAGE_URL, "Bearer " .. tokens[4], { status = 429, body = "" })
-	fake.route(deps, fixture.WHAM_URL, "Bearer " .. jwt, ok("codex_usage_weekly.json"))
 	fake.route(deps, fixture.ANTHROPIC_COST_URL, keys.AI_LIMITS_ANTHROPIC_ADMIN_KEY, ok("anthropic_cost.json"))
 	fake.route(deps, fixture.OPENAI_COSTS_URL, "Bearer " .. keys.AI_LIMITS_OPENAI_ADMIN_KEY, ok("openai_costs_page1.json"))
 	fake.route(
@@ -127,7 +118,7 @@ function fixture.scenario(): any
 	)
 	fake.route(deps, fixture.OPENROUTER_URL, "Bearer " .. keys.AI_LIMITS_OPENROUTER_KEY, ok("openrouter_credits.json"))
 
-	local sensitive = { tokens[1], tokens[2], tokens[3], tokens[4], jwt, home }
+	local sensitive = { home }
 	for _, value in keys do
 		table.insert(sensitive, value)
 	end
@@ -138,8 +129,6 @@ function fixture.scenario(): any
 		store = fake.store(deps),
 		raw = raw,
 		now = now,
-		tokens = tokens,
-		jwt = jwt,
 		keys = keys,
 		sensitive = sensitive,
 	}

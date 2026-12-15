@@ -5,6 +5,7 @@
 
 local config = require("./lib/config")
 local deps = require("./lib/deps").real()
+local format = require("./lib/format")
 local types = require("./lib/types")
 
 local PANEL = "ai-limits.panel"
@@ -100,7 +101,7 @@ tern.command({
 local function usable_settings(cx: WindowCx): types.Settings?
 	local settings = config.load(deps, DATA)
 	if settings.failed then
-		cx:toast("error", "config.json is not valid JSON", 'Fix it with "AI Limits: Edit settings" first.')
+		cx:toast("error", "Could not load config.json", format.issue_hint(settings.issues[1]))
 		return nil
 	end
 	return settings
@@ -219,13 +220,14 @@ tern.command({
 			cx:toast("info", "AI Limits widgets are already in the widget bar")
 			return
 		end
-		local ok, err = pcall(function()
+		local ok = pcall(function()
 			cx.settings:set("widgets", widgets)
 		end)
 		if ok then
 			cx:toast("success", "Added " .. tostring(added) .. " AI Limits " .. (if added == 1 then "widget" else "widgets"))
 		else
-			cx:toast("error", "Could not update the widget bar", tostring(err))
+			tern.log.warn("ai-limits: widget bar not updated")
+			cx:toast("error", "Could not update the widget bar", 'Try adding the widgets from "Edit widgets…" instead.')
 		end
 	end,
 })

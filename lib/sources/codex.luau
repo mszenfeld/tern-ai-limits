@@ -1,10 +1,7 @@
 --!strict
--- Codex usage windows classified by duration rather than response position
--- (port of ai_limits/sources/codex.py).
+-- Read-only Codex account usage over the App Server's local JSONL transport.
 
-local creds = require("../creds")
 local decimal = require("../decimal")
-local http = require("../http")
 local result = require("../result")
 local types = require("../types")
 local util = require("../util")
@@ -15,124 +12,188 @@ type SourceResult = types.SourceResult
 
 local codex = {}
 
-codex.URL = "https://chatgpt.com/backend-api/wham/usage"
+local MAX_FRAME_BYTES = 256 * 1024
 
-local function reset_at(window: { [string]: any }, now: number): string?
-	local absolute = util.finite(window.reset_at)
-	local relative = util.finite(window.reset_after_seconds)
-	local t = if absolute ~= nil then absolute elseif relative ~= nil then now + relative else nil
-	if t == nil or not util.in_time_range(t) then
+-- The only messages this client sends. Stdin and client metadata contain
+-- no account or credential data.
+local INITIALIZE = '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tern_ai_limits","title":"AI Limits","version":"0.1.0"}}}\n'
+local INITIALIZED = '{"method":"initialized"}\n'
+local READ_ACCOUNT = '{"id":2,"method":"account/read","params":{"refreshToken":false}}\n'
+local READ_LIMITS = '{"id":3,"method":"account/rateLimits/read"}\n'
+
+-- Public PlanType values. Ignore unknown values rather than persist arbitrary
+-- strings from the child. In particular "unknown" is not a plan to display.
+local PLANS: { [string]: string } = {
+	free = "Free",
+	go = "Go",
+	plus = "Plus",
+	pro = "Pro",
+	prolite = "Prolite",
+	promax = "Promax",
+	team = "Team",
+	self_serve_business_prolite = "Self_Serve_Business_Prolite",
+	self_serve_business_usage_based = "Self_Serve_Business_Usage_Based",
+	business = "Business",
+	ent26 = "Ent26",
+	hc_consumption = "Hc_Consumption",
+	law = "Law",
+	finserv = "Finserv",
+	enterprise_cbp_automation = "Enterprise_Cbp_Automation",
+	enterprise_cbp_usage_based = "Enterprise_Cbp_Usage_Based",
+	enterprise = "Enterprise",
+	edu = "Edu",
+	edu_plus = "Edu_Plus",
+	edu_pro = "Edu_Pro",
+	sci = "Sci",
+	sci_plus = "Sci_Plus",
+}
+
+local function plan_type(value: any): string?
+	return if type(value) == "string" then PLANS[value] else nil
+end
+
+local function is_object(value: any): boolean
+	-- Tern preserves the array tag even when the array has no elements.
+	return util.is_object(value) and getmetatable(value) ~= "json array"
+end
+
+-- Resolves codex_home, CODEX_HOME or ~/.codex without touching the filesystem.
+-- An invalid explicit or environment value does not fall back.
+function codex.directory(deps: Deps, codex_home: string?): string?
+	local configured = codex_home
+	if configured == nil or configured == "" then
+		local env = deps.getenv("CODEX_HOME")
+		configured = if env ~= nil and env ~= "" then env else nil
+	end
+	return if configured ~= nil then util.expand_home(configured, deps.home) else deps.home .. "/.codex"
+end
+
+local function add_window(windows: { { [string]: any } }, raw: any, kind: string, model: string?): boolean
+	if raw == nil then
+		return true
+	end
+	if not is_object(raw) then
+		return false
+	end
+	local used = util.finite(raw.usedPercent)
+	local minutes = util.finite(raw.windowDurationMins)
+	local reset_at = util.finite(raw.resetsAt)
+	if used == nil
+		or (raw.windowDurationMins ~= nil and (minutes == nil or minutes <= 0 or minutes % 1 ~= 0))
+		or (raw.resetsAt ~= nil and (reset_at == nil or reset_at < 0 or reset_at % 1 ~= 0 or not util.in_time_range(reset_at)))
+	then
+		return false
+	end
+	local seconds = nil
+	if minutes == 300 then
+		kind = "session"
+	elseif minutes == 10080 then
+		kind = "week"
+	elseif minutes ~= nil then
+		kind, seconds = "window", util.finite(minutes * 60)
+		if seconds == nil then
+			return false
+		end
+	end
+	table.insert(windows, {
+		kind = kind,
+		model = model,
+		seconds = seconds,
+		used_pct = util.round(math.clamp(used, 0, 100), 1),
+		reset_at = if reset_at ~= nil then util.iso_utc(reset_at) else nil,
+	})
+	return true
+end
+
+-- Keep display labels, not arbitrary strings such as paths or addresses.
+local function safe_label(raw: string?): string?
+	if raw == nil or #raw > 64 then
 		return nil
 	end
-	return util.iso_utc(t)
+	local label = util.trim(raw)
+	return if string.match(label, "^[%w][%w ._+%-]*$") ~= nil then label else nil
 end
 
--- Python float(value) for numbers and numeric strings, rounded to cents.
-local function credit_balance(value: any): number?
-	local number: number? = nil
-	if type(value) == "number" then
-		number = value
-	elseif type(value) == "string" and decimal.parse(value) ~= nil then
-		number = tonumber(util.trim(value))
-	end
-	local finite = util.finite(number)
-	return if finite ~= nil then util.round(finite, 2) else nil
+local function add_windows(windows: { { [string]: any } }, bucket: any, model: string?): boolean
+	return add_window(windows, bucket.primary, "session", model) and add_window(windows, bucket.secondary, "week", model)
 end
 
--- Python int(value): numbers truncate toward zero, strings must be integers.
-local function whole_number(value: any): number?
-	local number: number? = nil
-	if type(value) == "number" then
-		local finite = util.finite(value)
-		if finite ~= nil then
-			number = if finite >= 0 then math.floor(finite) else math.ceil(finite)
-		end
-	elseif type(value) == "string" then
-		local digits = string.match(value, "^%s*([+-]?%d+)%s*$")
-		if digits ~= nil then
-			number = tonumber(digits)
-		end
-	end
-	if number == nil or number ~= number then
+local function parse_snapshot(payload: { [string]: any }, account_plan: string?): { [string]: any }?
+	-- rateLimits is required even if both window slots are null. A plan or
+	-- credits alone do not turn an unrecognized RPC result into a reading.
+	local base = payload.rateLimits
+	if not is_object(base) or (base.limitId ~= nil and type(base.limitId) ~= "string") then
 		return nil
 	end
-	return if number == 0 then 0 else number
-end
-
--- Base and additional usage limits, banked resets, Codex credits and plan.
-function codex.parse_usage(payload: { [string]: any }, now: number): { [string]: any }
 	local windows: { { [string]: any } } = {}
-
-	local function add_limits(rate_limit: any, model: string?)
-		if not util.is_object(rate_limit) then
-			return
-		end
-		for _, slot in { { "primary_window", "session" }, { "secondary_window", "week" } } do
-			local window = rate_limit[slot[1]]
-			if not util.is_object(window) then
-				continue
-			end
-			local used = util.finite(window.used_percent)
-			if used == nil then
-				continue
-			end
-			local duration = util.finite(window.limit_window_seconds)
-			local kind = slot[2]
-			local seconds = nil
-			if duration == 18000 then
-				kind = "session"
-			elseif duration == 604800 then
-				kind = "week"
-			elseif duration ~= nil then
-				kind, seconds = "window", duration
-			end
-			table.insert(windows, {
-				kind = kind,
-				model = model,
-				seconds = seconds,
-				used_pct = util.round(math.clamp(used, 0, 100), 1),
-				reset_at = reset_at(window, now),
-			})
-		end
+	if not add_windows(windows, base, nil) then
+		return nil
 	end
 
-	add_limits(payload.rate_limit, nil)
-	local additional = payload.additional_rate_limits
-	if util.is_list(additional) then
-		for index = 1, #additional do
-			local limit = additional[index]
-			if util.is_object(limit) then
-				local name = limit.limit_name
-				add_limits(limit.rate_limit, if type(name) == "string" then name else nil)
+	local additional = payload.rateLimitsByLimitId
+	if additional ~= nil then
+		if not is_object(additional) then
+			return nil
+		end
+		-- The backward-compatible bucket is also present in the map.
+		local base_id = base.limitId or "codex"
+		local ids: { string } = {}
+		for id in additional do
+			if type(id) ~= "string" then
+				return nil
+			end
+			if id ~= base_id then
+				table.insert(ids, id)
+			end
+		end
+		table.sort(ids)
+		for _, id in ids do
+			local bucket = additional[id]
+			if not is_object(bucket) or (bucket.limitName ~= nil and type(bucket.limitName) ~= "string") then
+				return nil
+			end
+			local model = safe_label(bucket.limitName) or safe_label(id)
+			if model ~= nil and not add_windows(windows, bucket, model) then
+				return nil
 			end
 		end
 	end
 
 	local banked_resets = nil
-	local reset_credits = payload.rate_limit_reset_credits
-	if util.is_object(reset_credits) then
-		banked_resets = whole_number(reset_credits.available_count)
+	local reset_credits = payload.rateLimitResetCredits
+	if reset_credits ~= nil then
+		banked_resets = if is_object(reset_credits) then util.finite(reset_credits.availableCount) else nil
+		if banked_resets == nil or banked_resets < 0 or banked_resets % 1 ~= 0 then
+			return nil
+		end
 	end
 
 	local codex_credits = nil
-	local credits = payload.credits
-	if util.is_object(credits) and credits.has_credits == true then
-		codex_credits = {
-			balance = credit_balance(credits.balance),
-			unlimited = credits.unlimited == true,
-		}
+	local credits = base.credits
+	if credits ~= nil then
+		if not is_object(credits) or type(credits.hasCredits) ~= "boolean" or type(credits.unlimited) ~= "boolean"
+			or (credits.balance ~= nil and type(credits.balance) ~= "string")
+		then
+			return nil
+		end
+		if credits.hasCredits then
+			local raw = credits.balance
+			local balance = if decimal.parse(raw) ~= nil then util.finite(tonumber(util.trim(raw))) else nil
+			codex_credits = {
+				balance = if balance ~= nil then util.round(balance, 2) else nil,
+				unlimited = credits.unlimited,
+			}
+		end
 	end
 
-	local plan = payload.plan_type
 	return {
-		plan = if type(plan) == "string" and util.trim(plan) ~= "" then util.title_case(plan) else nil,
+		plan = plan_type(base.planType) or account_plan,
 		windows = windows,
 		banked_resets = banked_resets,
 		codex_credits = codex_credits,
 	}
 end
 
--- Reads usage for the configured Codex account, keeping its routing headers.
 function codex.fetch(
 	deps: Deps,
 	spec: AccountSpec,
@@ -140,51 +201,195 @@ function codex.fetch(
 	done: (SourceResult) -> (),
 	alive: (() -> boolean)?
 )
-	local now = deps.now()
-	creds.read_codex_login(deps, spec.codex_home, now, function(login, state, reason)
-		if login == nil then
-			done(result.make(state or "no-credentials", reason))
+	if timeout_ms <= 0 or (alive ~= nil and not alive()) then
+		done(result.make("timeout"))
+		return
+	end
+	local directory = codex.directory(deps, spec.codex_home)
+	if directory == nil then
+		done(result.make("error", "codex-home-invalid"))
+		return
+	end
+
+	local child: types.ChildHandle? = nil
+	local timer: types.TimerHandle? = nil
+	local finished = false
+	local expected_id: number? = nil
+	local account_plan: string? = nil
+	local parts: { string } = {}
+	local frame_bytes = 0
+
+	local function finish(outcome: SourceResult)
+		if finished then
 			return
+		end
+		-- A fake can invoke exit synchronously inside stop().
+		finished = true
+		table.clear(parts)
+		if timer ~= nil then
+			pcall(timer.cancel, timer)
+			timer = nil
+		end
+		if child ~= nil then
+			pcall(child.stop, child)
+			child = nil
+		end
+		done(outcome)
+	end
+
+	local function can_continue(): boolean
+		if finished then
+			return false
 		end
 		if alive ~= nil and not alive() then
-			done(result.make("timeout"))
+			finish(result.make("timeout"))
+			return false
+		end
+		return true
+	end
+
+	local function app_server_error()
+		finish(result.make("error", "codex-app-server-error"))
+	end
+
+	local function bad_response()
+		finish(result.make("error", "bad-response"))
+	end
+
+	local function send(frame: string, id: number?)
+		local handle = child
+		if handle ~= nil and can_continue() then
+			expected_id = id
+			if not pcall(handle.write, handle, frame) then
+				app_server_error()
+			end
+		end
+	end
+
+	-- Returns the next request ID. Don't write it while still processing a
+	-- chunk: writes may synchronously deliver more stdout in the test port.
+	local function receive(frame: string): number?
+		local decoded, message = deps.decode_json(frame)
+		if not decoded or not is_object(message) then
+			bad_response()
+			return nil
+		end
+		if message.method ~= nil then
+			if message.id ~= nil then
+				-- Never respond to a server request, including auth refresh.
+				app_server_error()
+			elseif type(message.method) ~= "string" or message.method == "" then
+				bad_response()
+			end
+			return nil
+		end
+		local id = expected_id
+		if id == nil or message.id ~= id then
+			return nil
+		end
+		expected_id = nil
+		local payload = message.result
+		if message.error ~= nil then
+			if payload == nil and is_object(message.error) and message.error.code == -32601 then
+				finish(result.make("error", "codex-app-server-unsupported"))
+			else
+				app_server_error()
+			end
+			return nil
+		end
+		if not is_object(payload) then
+			bad_response()
+			return nil
+		end
+		if id == 1 then
+			return 2
+		elseif id == 2 then
+			local account = payload.account
+			if type(payload.requiresOpenaiAuth) ~= "boolean" then
+				bad_response()
+			elseif account == nil then
+				finish(result.make("not-logged-in"))
+			elseif not is_object(account) or type(account.type) ~= "string" or account.type == "" then
+				bad_response()
+			elseif account.type == "apiKey" then
+				finish(result.make("no-credentials", "api-key-login"))
+			elseif account.type ~= "chatgpt" then
+				finish(result.make("no-credentials", "unsupported-login"))
+			else
+				account_plan = plan_type(account.planType)
+				return 3
+			end
+		else
+			local snapshot = parse_snapshot(payload, account_plan)
+			if snapshot == nil then
+				bad_response()
+			else
+				finish(result.make("ok", nil, nil, snapshot))
+			end
+		end
+		return nil
+	end
+
+	local function stdout(chunk: string)
+		if not can_continue() then
 			return
 		end
-		local headers = {
-			{ name = "Authorization", value = "Bearer " .. login.token },
-			{ name = "Accept", value = "application/json" },
-		}
-		if login.account_id ~= nil then
-			table.insert(headers, { name = "ChatGPT-Account-ID", value = login.account_id })
-		end
-		if login.residency ~= nil then
-			table.insert(headers, { name = "x-openai-internal-codex-residency", value = login.residency })
-		end
-		http.get_json(deps, codex.URL, headers, timeout_ms, function(payload, failure)
-			if failure ~= nil then
-				if failure.status == 401 or failure.status == 403 then
-					done(result.make("token-expired", nil, failure.status))
-				else
-					done(result.make(failure.state, failure.reason, failure.status))
+		local next_id: number? = nil
+		local first = 1
+		while first <= #chunk and not finished do
+			local lf = string.find(chunk, "\n", first, true)
+			local last = if lf ~= nil then lf - 1 else #chunk
+			frame_bytes += last - first + 1
+			if frame_bytes > MAX_FRAME_BYTES then
+				bad_response()
+				return
+			end
+			if lf == nil then
+				table.insert(parts, string.sub(chunk, first, last))
+				break
+			end
+			if frame_bytes > 0 then
+				local frame = string.sub(chunk, first, last)
+				if #parts > 0 then
+					table.insert(parts, frame)
+					frame = table.concat(parts)
+					table.clear(parts)
 				end
-				return
+				frame_bytes = 0
+				next_id = receive(frame) or next_id
 			end
-			if not util.is_object(payload) then
-				done(result.make("error", "bad-response"))
-				return
+			first = lf + 1
+		end
+		if next_id == 2 then
+			send(INITIALIZED, nil)
+			send(READ_ACCOUNT, 2)
+		elseif next_id == 3 then
+			send(READ_LIMITS, 3)
+		end
+	end
+
+	child = deps.spawn({ spec.codex_bin or "codex", "app-server", "--listen", "stdio://" }, {
+		env = { CODEX_HOME = directory },
+		cwd = deps.home,
+		stdout = stdout,
+		exit = function(status)
+			if can_continue() then
+				if status == 126 or status == 127 then
+					finish(result.make("no-credentials", "codex-app-server-missing"))
+				else
+					app_server_error()
+				end
 			end
-			local parsed = codex.parse_usage(payload, now)
-			done(result.make("ok", nil, nil, {
-				plan = parsed.plan or login.plan,
-				store = login.store,
-				windows = parsed.windows,
-				banked_resets = parsed.banked_resets,
-				codex_credits = parsed.codex_credits,
-				extra_usage = nil,
-				ignored_fields = {},
-			}))
+		end,
+	})
+	if child == nil then
+		finish(result.make("no-credentials", "codex-app-server-missing"))
+	else
+		timer = deps.after(timeout_ms, function()
+			finish(result.make("timeout"))
 		end)
-	end, alive)
+		send(INITIALIZE, 1)
+	end
 end
 
 return codex

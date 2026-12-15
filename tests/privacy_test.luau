@@ -35,6 +35,9 @@ t.test("privacy: the scenario cache, payload, logs and argv hold no secrets or p
 	for _, call in sc.deps.calls.run do
 		assert_clean("argv", table.concat(call.argv, " "), values)
 	end
+	for _, call in sc.deps.calls.spawn do
+		assert_clean("Codex argv", table.concat(call.argv, " "), values)
+	end
 	for key, record in engine.cache.sources do
 		local fields = cache.fields_for(key)
 		t.truthy(fields, key)
@@ -72,6 +75,7 @@ t.test("privacy: whitelists filter outer and nested data without touching the in
 				state = "ok",
 				token = "private-token",
 				config_dir = "/private/path",
+				binding = "/private/path",
 				windows = {
 					{ kind = "week", used_pct = 12.0, token = "private-token", remaining_pct = 88 },
 				},
@@ -100,7 +104,6 @@ t.test("privacy: whitelists filter outer and nested data without touching the in
 		vendor = "claude",
 		state = "ok",
 		windows = { { kind = "week", used_pct = 12.0 } },
-		extra_usage = { used = 0.0, limit = 10.0, currency = "USD" },
 		codex_credits = { balance = 2.0, unlimited = false },
 	})
 	t.eq(loaded.sources["claude:credits"], { vendor = "claude", state = "ok", provider = "anthropic", grant_usd = 100.0 })
@@ -114,11 +117,9 @@ t.test("privacy: missing, corrupt and wrong-schema caches are empty", function()
 	for _, value in { false, "x", 42, {}, { schema = 2, sources = {} }, { schema = 1 }, { schema = 1, sources = "x" } } do
 		t.eq(cache.safe(value or nil), empty, json.encode(value))
 	end
-	t.eq(cache.safe({ schema = 1, updated_at = 5, sources = {} }), empty, "non-string updated_at")
-	local kept = cache.safe({ schema = 1, updated_at = "2026-11-02T13:49:00Z", sources = { ["a:limits"] = { vendor = "claude", windows = "x", extra_usage = 3 } } })
+	local kept = cache.safe({ schema = 1, sources = { ["a:limits"] = { vendor = "claude", windows = "x", extra_usage = 3 } } })
 	t.eq(kept, {
 		schema = 1,
-		updated_at = "2026-11-02T13:49:00Z",
 		sources = { ["a:limits"] = { vendor = "claude", windows = {} } },
 	})
 end)

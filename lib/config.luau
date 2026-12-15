@@ -16,65 +16,45 @@ function config.path(data_dir: string): string
 end
 
 -- Settings for a config.json that exists but cannot be used: no accounts,
--- OpenRouter hidden, the invalid-json issue and `failed` set.
-function config.failed(): Settings
+-- OpenRouter hidden, a config issue and `failed` set.
+function config.failed(reason: "config-unreadable" | "invalid-json"): Settings
 	return {
 		entries = {},
 		openrouter = false,
 		intervals = settings.default_intervals(),
-		issues = { { field = "config.json", reason = "invalid-json" } },
+		issues = { { field = "config.json", reason = reason } },
 		failed = true,
 	}
 end
 
--- A missing file gives the default accounts. An unreadable or oversized file,
--- invalid JSON or a root that is not an object gives config.failed().
+-- A missing file gives the default accounts. Read failures and invalid
+-- contents both keep the existing cache, with separate diagnostics.
 function config.load(deps: Deps, data_dir: string): Settings
 	local text, err = deps.read_file(config.path(data_dir), config.MAX_BYTES)
 	if text == nil then
 		if err == "missing" then
 			return settings.parse({}, deps.home, deps.getenv, deps.is_dir)
 		end
-		return config.failed()
+		return config.failed("config-unreadable")
 	end
 	if string.match(text, "^%s*{") == nil then
-		return config.failed()
+		return config.failed("invalid-json")
 	end
 	local ok, value = deps.decode_json(text)
 	if not ok or type(value) ~= "table" then
-		return config.failed()
+		return config.failed("invalid-json")
 	end
 	return settings.parse(value, deps.home, deps.getenv, deps.is_dir)
 end
 
--- The starter config.json: the detected default accounts and the default intervals.
-function config.template(deps: Deps): string
-	local defaults = settings.parse({}, deps.home, deps.getenv, deps.is_dir)
-	local accounts: { any } = {}
-	for _, entry in defaults.entries do
-		if entry.kind == "account" then
-			table.insert(accounts, {
-				id = entry.id,
-				vendor = entry.vendor,
-				label = entry.label,
-				config_dir = entry.config_dir,
-				codex_home = entry.codex_home,
-			})
-		end
-	end
-	return deps.encode_json({
-		accounts = deps.json_array(accounts),
-		intervals = settings.default_intervals(),
-	}, true)
-end
-
 -- Writes the template when config.json is missing; returns the write error, if any.
+-- Omit accounts so discovery keeps working after a user signs in to a CLI.
 function config.ensure(deps: Deps, data_dir: string): string?
 	local path = config.path(data_dir)
 	if deps.exists(path) then
 		return nil
 	end
-	return deps.write_file(path, config.template(deps))
+	return deps.write_file(path, deps.encode_json({ intervals = settings.default_intervals() }, true))
 end
 
 return config

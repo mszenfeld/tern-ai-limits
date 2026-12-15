@@ -23,7 +23,12 @@ local KINDS = { session = true, week = true, window = true }
 -- percentage used of a window, the amount of a balance in USD.
 export type Point = { t: number, v: number }
 export type Track = { kind: string, model: string?, reset: number, duration: number, points: { Point } }
-export type History = { schema: number, tracks: { [string]: Track }, balances: { [string]: { Point } } }
+export type History = {
+	schema: number,
+	bindings: { [string]: string },
+	tracks: { [string]: Track },
+	balances: { [string]: { Point } },
+}
 
 -- A trend: SLOTS + 1 points `step` seconds apart from `start`. `values[i]`
 -- is the value at point i: interpolated between readings, the latest
@@ -99,7 +104,7 @@ local function sample(points: { Point }, start: number, step: number, last: numb
 end
 
 function M.empty(): History
-	return { schema = M.SCHEMA, tracks = {}, balances = {} }
+	return { schema = M.SCHEMA, bindings = {}, tracks = {}, balances = {} }
 end
 
 -- The window an account's trend follows: its first week without a model,
@@ -177,6 +182,13 @@ function M.safe(raw: any): History
 	if type(raw) ~= "table" or raw.schema ~= M.SCHEMA then
 		return out
 	end
+	if type(raw.bindings) == "table" then
+		for key, binding in raw.bindings do
+			if type(key) == "string" and util.is_binding(binding) then
+				out.bindings[key] = binding
+			end
+		end
+	end
 	if type(raw.tracks) == "table" then
 		for id, track in raw.tracks do
 			if type(id) == "string" then
@@ -198,6 +210,27 @@ function M.safe(raw: any): History
 		end
 	end
 	return out
+end
+
+-- The engine's binding map is replaced, not mutated. A chart must match that
+-- configuration even when its cache record and its history were saved separately.
+function M.reconcile(h: History, bindings: { [string]: string }): boolean
+	local changed = false
+	for id in h.tracks do
+		local key = id .. ":limits"
+		if bindings[key] == nil or h.bindings[key] ~= bindings[key] then
+			h.tracks[id] = nil
+			changed = true
+		end
+	end
+	for id in h.balances do
+		if bindings[id] == nil or h.bindings[id] ~= bindings[id] then
+			h.balances[id] = nil
+			changed = true
+		end
+	end
+	h.bindings = bindings
+	return changed
 end
 
 -- Adds each valid account's newest reading of its main window and each

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "generated_at": "2026-11-02T13:49:00Z",
   "updated_at": "2026-11-02T13:49:00Z",
+  "attempted_at": "2026-11-02T13:49:00Z",
   "due": false,
   "refreshing": false,
   "accounts": [
@@ -11,15 +12,13 @@
       "id": "claude",
       "vendor": "claude",
       "label": "Main",
-      "plan": "Max 20x",
+      "plan": null,
       "limits": {
         "state": "no-session",
         "reason": null,
         "http_status": null,
         "attempted_at": "2026-11-02T13:49:00Z",
         "fetched_at": "2026-11-02T13:49:00Z",
-        "field": null,
-        "store": "keychain",
         "windows": [
           {
             "kind": "week",
@@ -28,26 +27,10 @@
             "used_pct": 89.0,
             "remaining_pct": 11.0,
             "reset_at": "2026-11-04T17:59:00Z"
-          },
-          {
-            "kind": "week",
-            "model": "Fable",
-            "seconds": null,
-            "used_pct": 1.0,
-            "remaining_pct": 99.0,
-            "reset_at": "2026-11-04T17:59:00Z"
           }
         ],
         "banked_resets": null,
-        "extra_usage": {
-          "used": 0.0,
-          "limit": 10.0,
-          "currency": "EUR"
-        },
-        "codex_credits": null,
-        "ignored_fields": [
-          "seven_day_cobalt"
-        ]
+        "codex_credits": null
       },
       "credits": {
         "state": "ok",
@@ -72,18 +55,13 @@
       "label": "Work",
       "plan": null,
       "limits": {
-        "state": "token-expired",
-        "reason": null,
-        "http_status": null,
+        "state": "not-configured",
+        "reason": "claude-statusline-missing",
         "attempted_at": "2026-11-02T13:49:00Z",
         "fetched_at": null,
-        "field": null,
-        "store": null,
         "windows": [],
         "banked_resets": null,
-        "extra_usage": null,
-        "codex_credits": null,
-        "ignored_fields": []
+        "codex_credits": null
       },
       "credits": {
         "state": "no-credentials",
@@ -106,29 +84,23 @@
       "id": "claude-ent",
       "vendor": "claude",
       "label": "Enterprise",
-      "plan": "Enterprise",
+      "plan": null,
       "limits": {
         "state": "ok",
         "reason": null,
         "http_status": null,
         "attempted_at": "2026-11-02T13:49:00Z",
         "fetched_at": "2026-11-02T13:49:00Z",
-        "field": null,
-        "store": "keychain",
         "windows": [],
         "banked_resets": null,
-        "extra_usage": null,
-        "codex_credits": null,
-        "ignored_fields": [
-          "spend_limit"
-        ]
+        "codex_credits": null
       },
       "credits": {
         "state": "not-configured",
         "reason": null,
         "http_status": null,
         "attempted_at": "2026-11-02T13:49:00Z",
-        "fetched_at": "2026-11-02T13:49:00Z",
+        "fetched_at": null,
         "provider": "anthropic",
         "key_name": null,
         "grant_usd": null,
@@ -147,24 +119,19 @@
       "plan": null,
       "limits": {
         "state": "error",
-        "reason": "rate-limited",
-        "http_status": 429,
+        "reason": "bad-response",
         "attempted_at": "2026-11-02T13:49:00Z",
         "fetched_at": null,
-        "field": null,
-        "store": null,
         "windows": [],
         "banked_resets": null,
-        "extra_usage": null,
-        "codex_credits": null,
-        "ignored_fields": []
+        "codex_credits": null
       },
       "credits": {
         "state": "not-configured",
         "reason": null,
         "http_status": null,
         "attempted_at": "2026-11-02T13:49:00Z",
-        "fetched_at": "2026-11-02T13:49:00Z",
+        "fetched_at": null,
         "provider": "anthropic",
         "key_name": null,
         "grant_usd": null,
@@ -187,8 +154,6 @@
         "http_status": null,
         "attempted_at": "2026-11-02T13:49:00Z",
         "fetched_at": "2026-11-02T13:49:00Z",
-        "field": null,
-        "store": "file",
         "windows": [
           {
             "kind": "week",
@@ -200,9 +165,7 @@
           }
         ],
         "banked_resets": 2,
-        "extra_usage": null,
-        "codex_credits": null,
-        "ignored_fields": []
+        "codex_credits": null
       },
       "credits": {
         "state": "ok",
@@ -233,12 +196,9 @@
         "attempted_at": null,
         "fetched_at": null,
         "field": "vendor",
-        "store": null,
         "windows": [],
         "banked_resets": null,
-        "extra_usage": null,
-        "codex_credits": null,
-        "ignored_fields": []
+        "codex_credits": null
       },
       "credits": null
     }
@@ -286,6 +246,7 @@
     "credits": {
       "remaining_usd": 142.0,
       "grant_usd": 400.0,
+      "valid_until": "2026-11-10T00:00:00Z",
       "parts": [
         {
           "account_id": "claude",
