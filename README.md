@@ -1,44 +1,64 @@
 # AI Limits for Tern
 
-A [Tern](https://docs.stencil.so/tern) plugin that shows how much you can
-still use on every AI account you pay for:
+Check your remaining Claude Code and Codex usage in
+[Tern](https://docs.stencil.so/tern). See when each limit resets and whether
+you're on pace to run out. Press ⌥⇧⌘U to open the panel, or add a ring for
+each login to your widget bar.
 
-- subscription limits (Claude Code, Codex) for each login, including several
-  logins of the same vendor;
-- the monthly API credits that come with those subscriptions (an estimate);
-- the OpenRouter pay-as-you-go balance.
+AI Limits reads subscription usage from the vendor CLIs and can track several
+logins for either provider. It can also estimate monthly API credits and
+show your OpenRouter pay-as-you-go balance.
 
-⌥⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
-per account sits in the widget bar at the foot of the window.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
+  <img src="docs/screenshots/overview.webp" alt="AI Limits overview in Tern: Claude Code and Codex limits, weekly usage charts, API credit estimates, and the OpenRouter balance">
+</picture>
 
-Subscription usage comes from the vendor CLIs.
+*The screenshots use sample data.*
 
 ## Requirements
 
-- Tern with `tern.process.spawn` support (tested with 0.9.56).
-- A Claude Code subscription login and `jq` for the status line helper, or a
-  ChatGPT subscription login in Codex and a working executable on Tern's
-  daemon or login `PATH`, or configured in `codex_bin`.
-  Set up only the providers you use.
-- macOS Keychain and `/usr/bin/curl` for the optional API credit estimates
-  and OpenRouter balance. Subscription windows do not require API keys.
+AI Limits needs Tern with `tern.process.spawn`. Tested on one Mac with
+Tern 0.9.56.
+
+Set up only the providers you use:
+
+- [Claude Code](#claude-code) needs a subscription login and `jq` for the
+  status line helper.
+- [Codex](#codex) needs a ChatGPT subscription login and a working executable
+  on Tern's daemon or login `PATH`. If Tern can't find it, set `codex_bin`.
+- The optional API credit estimates and OpenRouter balance use macOS Keychain
+  and `/usr/bin/curl`. You don't need API keys for subscription limits.
 
 ## Install
 
-On the Mac where you run Tern, make sure `git` is on your `PATH`, then run:
+Run this on the Mac that runs Tern, with `git` on your `PATH`:
 
 ```sh
 tern plugin install github.com/mszenfeld/tern-ai-limits
 tern plugin list
 ```
 
-Look for `ai-limits` in the list, then run **AI Limits: Show limits** from
-Tern's palette. The plugin runs locally; its panel isn't available in
-sessions on remote hosts.
+Look for `ai-limits` in the list, then open **AI Limits: Show limits** from
+Tern's palette. The panel is available in local sessions only.
 
-If you previously linked a checkout, run `tern plugin unlink ai-limits`
-before installing. To update an installed copy, add `--force` to the
-install command.
+If you linked a checkout before, run `tern plugin unlink ai-limits` before
+installing. To update an installed copy, add `--force` to the install command.
+
+### Widget bar
+
+Run **AI Limits: Add widgets to the widget bar** from the palette to add
+the missing widgets. To place them yourself, use **Edit widgets…**. Each
+valid account has a widget named `ai-limits/<account id>`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/widget-hover-dark.webp">
+  <img src="docs/screenshots/widget-hover.webp" width="330" alt="Claude Code widget hover card in Tern showing five-hour and weekly resets, estimated API credits, and Refresh">
+</picture>
+
+Each ring shows the account's tightest limit and the percentage left.
+Choose `bar` or `text` if you prefer. Hover for all usage windows, API
+credits, status and a Refresh button. Click the widget to open the panel.
 
 ## Configure
 
@@ -48,9 +68,9 @@ Settings live in `config.json` in the plugin's data directory:
 ~/Library/Application Support/Tern/plugin-data/ai-limits/config.json
 ```
 
-Run **AI Limits: Edit settings** in the palette to open it. If the file is
-missing, the plugin creates it with the default intervals and leaves account
-discovery on. For example, to select specific accounts:
+Open **AI Limits: Edit settings** from the palette. If the file is missing,
+AI Limits writes the default intervals and keeps looking for accounts.
+To pick specific accounts, list them like this:
 
 ```json
 {
@@ -117,12 +137,11 @@ discovery on. For example, to select specific accounts:
   for subscription usage, `costs` for credit estimates and `balance` for
   OpenRouter. Each is an integer from 60 to 86400.
 
-Problems show in the panel's Details tab: an invalid account entry names its
-field, and an unknown or invalid setting is reported and ignored. A
-`config.json` that cannot be read, is larger than 64 KiB or does not contain
-a valid JSON object shows no accounts until it is fixed. The panel
-distinguishes a read failure from invalid contents and keeps the cached
-readings in either case.
+Details names the field in each invalid account entry. AI Limits reports and
+ignores unknown or invalid settings. If it can't read `config.json`, the file
+exceeds 64 KiB, or it isn't a valid JSON object, the panel shows no accounts
+until you fix it. Read errors and invalid contents have separate messages.
+Neither discards the cached readings.
 
 ## Subscription usage
 
@@ -154,12 +173,12 @@ Point the plugin's `config_dir` at the same profile if you use a custom
 directory. For an existing inline command with shell pipes or redirections,
 put that command in a script and pass the script after `--`.
 
-Complete a response in Claude Code, then refresh AI Limits. Claude Code
-provides the [status line input](https://code.claude.com/docs/en/statusline#rate-limit-usage)
-after a response; a Tern refresh can read the latest snapshot but cannot
-make Claude Code generate one. The snapshot's own timestamp is shown as
-the last read. The status line supplies the shared five-hour and weekly
-windows, not Claude plan names, per-model windows or extra usage.
+Send Claude Code a message and wait for its response, then refresh AI Limits.
+Claude Code sends the [status line input](https://code.claude.com/docs/en/statusline#rate-limit-usage)
+after a response. Refresh reads the latest snapshot and shows its timestamp as
+the last read. It can't ask Claude Code for a new snapshot. The status line
+only supplies the shared five-hour and weekly windows; it leaves out plan
+names, per-model windows and extra usage.
 
 ### Codex
 
@@ -172,8 +191,8 @@ limits; you can still configure API credit estimates separately.
 
 ## API keys
 
-API keys are generic passwords in the login Keychain. By default the service
-is `tern-ai-limits` and the account is the key name:
+Store API keys as generic passwords in your login Keychain. By default the
+service is `tern-ai-limits` and the account is the key name:
 
 | Key | Name |
 |-----|------|
@@ -188,99 +207,96 @@ this Mac running `security`, which asks for the key twice. Or run it yourself:
 security add-generic-password -U -s tern-ai-limits -a AI_LIMITS_ANTHROPIC_ADMIN_KEY -w
 ```
 
-**Keys you already keep in the Keychain** need no copy: name their items in
+To use a key you already keep in the Keychain, name the item in
 `config.json`'s `keys` (**AI Limits: Edit settings**), for example
-`"AI_LIMITS_ANTHROPIC_ADMIN_KEY": { "service": "api/anthropic-admin" }`. The
-plugin then reads that item with `/usr/bin/security find-generic-password -s
-<service> [-a <account>] -w`, the Details tab names it as the key's source, a
-missing item says so in its hint, and **Store API key…** no longer offers that
-key. With `openrouter` left out, a named OpenRouter item that is missing shows
-as missing credentials rather than hiding OpenRouter.
+`"AI_LIMITS_ANTHROPIC_ADMIN_KEY": { "service": "api/anthropic-admin" }`. AI Limits
+reads that item with `/usr/bin/security find-generic-password -s
+<service> [-a <account>] -w`. Details names it as the source and shows a hint
+if the item is missing. **Store API key…** no longer offers keys with an item
+specified. If you leave out `openrouter` and specify a missing OpenRouter item,
+the panel reports missing credentials instead of hiding OpenRouter.
 
 AI Limits reads keys at the next refresh (press `r` in the panel). There is
 no `OPENROUTER_API_KEY` fallback; OpenRouter's `/credits` endpoint wants a
 Management key.
 
-**Keychain trust.** An item that `/usr/bin/security` creates gets the default
-access list, which trusts the creating tool. AI Limits reads keys with that
-same tool, so it can poll unattended without a dialog. The other side: any
-program running as your user that invokes `/usr/bin/security` can read these
-keys without a prompt too. Creating the items with `-T ""` would prevent
-unattended reads, so every background poll would raise a Keychain dialog.
-An item you created with another tool may not trust `/usr/bin/security`: the
-first read then shows a macOS dialog (choose **Always Allow** for unattended
-polling, with the same trade-off).
+The Keychain's default access list trusts the tool that created an item.
+AI Limits reads keys with `/usr/bin/security`, so when the same tool creates
+the item, it can read the key without prompting. Any other program running
+as your user can also invoke `/usr/bin/security` to read it. Creating the
+item with `-T ""` would prompt on every background poll. If a different
+tool created your item, macOS may prompt on the first read. Choosing
+**Always Allow** allows unattended reads with the same trade-off.
 
 After a Keychain denial or timeout on an API key read, automatic attempts
 stop for that source until you press Refresh.
 
 ## Use
 
-- **⌥⇧⌘U** (Ctrl+Alt+Shift+M elsewhere), or **AI Limits: Show limits** in the
-  palette, opens the panel as a glimpse over the current tab; a click outside
-  it closes it, and ⌥⇧⌘U again does too.
-- The glimpse is centered and up to 1120 px wide. Its height is capped at
-  1000 px in Overview with three or more cards, and at 760 px otherwise.
-  It shrinks and scrolls inside shorter Tern windows. Its head shows the
-  account count and when it last updated. **Overview** opens with a compact summary of
-  the tightest limit, next reset, API credits and OpenRouter balance when
-  available. Hover a summary item for its source or breakdown. Below it are
-  cards for each account and the OpenRouter balance. An account card shows
-  each usage window's value and bar, with a tick
-  where even use would leave the bar by now. Under the bar are the local
-  date and time of the reset and a separate countdown. An amber
-  `Runs out in ~14 h` badge flags a limit projected to run out before the
-  reset. Open **Reset details** on an account to see how much is projected
-  to remain in its other windows at reset. The account card also shows API
-  credits, with the same tick for the billing cycle, and when they expire.
-  A failed read shows its state in the card's head. The OpenRouter card
-  adds what the balance went down by and, after a day of readings, how
-  long it lasts at that rate (`$2.40 spent in 2 d · lasts ~8 d at this rate`).
-  Overview shows at most two cards per row and switches to one column
-  when the panel is too narrow for two.
-  Below the limits and reset details, each account's chart shows its main
-  window (its week, else its longest window) beside even pace, from 100%
-  at the start to 0 at the reset. The OpenRouter chart follows its spend
-  summary and shows the balance over the last 7 days. With multiple rows of
-  cards, the plots grow as the Tern window gets taller.
-  **Details** is a table of every source with its state, when it was read
-  and when it is read next, beside the selected source's card: what it reads,
-  when it was read and last tried, how often it is checked, its plan or its
-  billing cycle and spend, and the hint for anything that needs you (a
-  setting's card has Edit settings). Until you pick a source, the first that
-  needs you is selected; the tab's count says how many do. The card moves
-  under the table when the panel is too narrow for both.
-- In **Overview**, ← or ↑ selects the previous card and → or ↓ selects the
-  next one in reading order. The panel scrolls to the selected card. Enter
-  gives that card and its larger chart the full width of the same popup.
-  The arrow keys still switch cards; Esc returns to Overview with the same
-  card selected.
-- Tab and ⇧Tab (or `[` and `]`) switch tabs, `p` opens or closes all Reset
-  details sections in Overview, ↑ and ↓ pick a source in Details, and `r`
-  refreshes. Esc outside the preview or `q` closes the panel.
-- **Widgets.** Each valid account offers a widget `ai-limits/<account id>`: a
-  ring with the account's tightest window, its label and percentage left
-  (styles `bar` and `text` are there too). Hover it for every window, the API
-  credits, the status and a Refresh button; click it to open the panel. Run
-  **AI Limits: Add widgets to the widget bar** to append the missing ones, or
-  place them from palette › Edit widgets….
-- To change the shortcut, bind `plugin.ai-limits.toggle` in `settings.json`:
-  `"keybinds": { "cmd+alt+l": "plugin.ai-limits.toggle", "cmd+alt+shift+u": "unbind" }`.
-  Tern leaves out a plugin's default chord that its own keymap already binds.
-  Before Tern 0.9.54 the default was ⇧⌘U, which is now Tern's **Peek next
-  waiting**; `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds` takes it
-  back for this panel, in place of Peek next waiting.
+Open **AI Limits: Show limits** from the palette or press ⌥⇧⌘U
+(Ctrl+Alt+Shift+M elsewhere). The panel opens over the current tab. Click
+outside it or press the shortcut again to close it.
 
-The host refreshes sources that are due a second after loading and then every
-minute. Refresh (`r`, the button, a widget's Refresh) asks for a manual
-update, but each source keeps a 30-second minimum between attempts. If the
-clock moves back, the next attempt starts that interval again. One refresh
-has a 25-second budget, and a slow or failing source does not hide the
-others. After a timeout, HTTP failure, rate limit or network error, the last
-successful reading is shown as historical data. Once a window resets, its
-old reading no longer counts toward the current limits or pace projections.
-The panel shows the time of its latest successful reading; each widget
-shows when its account's usage was last read.
+### Overview
+
+The header shows your account count and the last successful read. Below it,
+the summary shows your tightest limit, next reset, estimated API credits and
+OpenRouter balance when available. Hover over a value for its source or
+breakdown. Each window has a usage bar, a reset time in your local time zone
+and a countdown. The tick on the bar marks where you'd be at an even pace.
+An amber `Runs out in ~14 h` badge means the current pace would exhaust the
+limit before it resets.
+
+Open **Reset details** to see how much you might have left in the other
+windows at reset. The usage chart compares the main window (the week, or the
+longest window if there is no week) with an even pace from 100% to 0%. Each
+card also shows estimated API credits with a billing-cycle pace tick and
+expiry date. If a read failed, the card header shows its state. OpenRouter
+shows a seven-day balance chart and, after a day of readings, an estimate of
+how long the balance will last (`$2.40 spent in 2 d · lasts ~8 d at this rate`).
+
+The centered panel is up to 1120 px wide and shows up to two cards per row.
+Its height is capped at 1000 px in Overview with three or more cards and
+760 px otherwise. In a smaller window, cards stack in one column when
+needed and the panel scrolls. Plots in multi-row layouts grow with the window.
+
+### Details
+
+The source table shows each read's state, last read and next check. Select a
+source to see what it reads, when it last tried, how often it runs, and its
+plan or billing cycle and spend. If it needs attention, the card tells you
+what to do. Setting errors have an Edit settings action. Details initially
+selects the first source that needs attention, and the tab count shows how
+many there are. In a narrow panel the selected card moves below the table.
+
+### Keys and refresh
+
+- In Overview, ← and ↑ go to the previous card, and → and ↓ go to the next.
+  The panel scrolls to the selected card. Enter opens it at full width with a
+  larger chart. The arrow keys still switch cards, and Esc returns to Overview
+  with the same card selected.
+- Tab and ⇧Tab (or `[` and `]`) switch tabs. Press `p` to open or close all
+  Reset details in Overview. In Details, ↑ and ↓ pick a source.
+- Press `r` to refresh. Esc outside the card preview or `q` closes the panel.
+
+To change the shortcut, bind `plugin.ai-limits.toggle` in `settings.json`:
+`"keybinds": { "cmd+alt+l": "plugin.ai-limits.toggle", "cmd+alt+shift+u": "unbind" }`.
+Tern skips a plugin's default shortcut if Tern already uses it. Before Tern
+0.9.54, AI Limits used ⇧⌘U by default. Tern now uses it for **Peek next
+waiting**. Add `"cmd+shift+u": "plugin.ai-limits.toggle"` to `keybinds` to use
+that shortcut for AI Limits instead.
+
+AI Limits checks which sources are due a second after loading, then every
+minute. Use `r`, the panel button or a widget's Refresh to check manually.
+Attempts for the same source are at least 30 seconds apart. If the clock
+moves backwards, the next attempt starts that interval again. A refresh has a
+25-second budget. A slow or failing source doesn't hide the others.
+
+After a timeout, HTTP failure, rate limit or network error, AI Limits shows
+the last successful reading as historical data. After a window resets, its
+old reading doesn't count toward current limits or pace projections. The
+panel shows the latest successful read, and each widget shows when its own
+account was last read.
 
 ## Permissions & privacy
 
@@ -328,22 +344,22 @@ under Keychain service `tern-ai-limits` or the explicit overrides in
 Key values never go in `config.json`. **Store API key…** opens a terminal
 tab where `security` asks you for the key.
 
-The cache is the `cache` entry of `tern.kv`, in `kv.json` in the plugin's data
-directory. It holds whitelisted display data only: numbers, model labels,
+AI Limits stores its `cache` entry in `tern.kv`, in `kv.json` in the plugin's
+data directory. The cache only holds display fields: numbers, model labels,
 plan and source names, states, times and key names. It never holds tokens,
-key values, credential paths or raw responses. The cache and charts store
-a digest of each configured source so a changed profile directory or Keychain
-selection does not inherit old readings. Upgrading from an older version
-that used the CLI logins directly discards the old subscription readings
-without dropping API credit or OpenRouter readings with a matching digest.
-The `history` entry beside the cache feeds the charts.
-For each account it keeps the main window's kind, model, reset time, length and at most 85
-readings of when the window was read and the percentage used, one per
-2-hour slot of a week; for the OpenRouter balance, when it was read and the
-amount, one per 2-hour slot. A window's readings are dropped once it has
-been over for as long again, a balance reading once it is a week old. Log
-lines are fixed texts such as `ai-limits: cache not saved`, never exception
-messages. There is no telemetry.
+key values, credential paths or raw responses. The cache and charts keep a
+digest for each source so a different profile directory or Keychain item
+doesn't inherit the old readings. An upgrade from a version that used CLI
+logins directly drops the old subscription readings. It keeps API credit and
+OpenRouter readings if their digests still match.
+
+The `history` entry feeds the charts. For each account it keeps the main
+window's kind, model, reset time and length. It stores at most 85 readings
+of the time and percentage used, one per 2-hour slot of a week. For
+OpenRouter it stores the time and balance, also one per 2-hour slot. Window
+readings expire one window length after the reset. Balance readings expire
+after a week. Logs use fixed messages such as `ai-limits: cache not saved`
+instead of raw exceptions. There is no telemetry.
 
 ## Known limits
 
@@ -373,17 +389,27 @@ messages. There is no telemetry.
 - `lasts ~…` divides the balance by what it went down by over the readings
   of the last week, top-ups left out, so a single large request moves it.
 
+## Report a problem
+
+[Open an issue](https://github.com/mszenfeld/tern-ai-limits/issues/new) with
+your macOS, Tern and provider CLI versions, plus the first step that failed.
+If you include a screenshot, hide any account names you don't want to share.
+Leave out keys, tokens and full configuration files.
+
 ## Development
+
+Run the repository checks:
 
 ```sh
 scripts/check.sh
 ```
 
-runs the Lune tests (`lune run tests/run`), then luau-lsp over `host.luau`,
-`window.luau` and `lib/**/*.luau`. It uses the installed Tern's API types
-unless you pass `scripts/check.sh /path/to/tern.d.luau`. The checker adjusts
-the duplicate `PaneEvent` in affected SDK versions in a temporary copy.
-Any luau-lsp diagnostic fails the check, and so does a missing tool:
+The script runs the Lune tests (`lune run tests/run`) and checks `host.luau`,
+`window.luau` and `lib/**/*.luau` with luau-lsp. It uses the installed Tern's
+API types unless you pass `scripts/check.sh /path/to/tern.d.luau`. On
+affected SDK versions, it adjusts the duplicate `PaneEvent` in a temporary
+copy. The script fails if a tool is missing or luau-lsp reports a diagnostic.
+Install the tools first:
 
 - Lune 0.11.1 or later: `brew install lune`.
 - luau-lsp 1.70.1 in `.tools/` (gitignored):
