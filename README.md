@@ -46,5 +46,5 @@ change their login files or tokens, and it has no telemetry. The optional API
 features read keys from your macOS Keychain. See
 [what the plugin reads, sends, and stores](docs/privacy.md).
 
-[Report a problem](https://github.com/mszenfeld/tern-ai-limits/issues/new) ·
+[Report a problem](docs/using-ai-limits.md#report-a-problem) ·
 [Development setup](CONTRIBUTING.md) · [MIT license](LICENSE)

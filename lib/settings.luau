@@ -2,8 +2,10 @@
 -- K1 settings validation without reading credentials (port of ai_limits/settings.py).
 
 local plans = require("./plans")
+local secrets = require("./secrets")
 local types = require("./types")
 local util = require("./util")
+local openrouter = require("./sources/openrouter")
 
 type AccountSpec = types.AccountSpec
 type InvalidAccount = types.InvalidAccount
@@ -20,6 +22,15 @@ settings.MAX_ACCOUNTS = 8
 settings.DEFAULT_KEYS = {
 	claude = "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
 	codex = "AI_LIMITS_OPENAI_ADMIN_KEY",
+}
+
+-- The default key names belong to their providers, and so do their default
+-- Keychain items and any item `keys` names for them: no other provider
+-- receives a key from one of these.
+local RESERVED_KEYS = {
+	{ provider = "anthropic", name = settings.DEFAULT_KEYS.claude },
+	{ provider = "openai", name = settings.DEFAULT_KEYS.codex },
+	{ provider = "openrouter", name = openrouter.KEY_NAME },
 }
 
 local ACCOUNT_FIELDS = {
@@ -147,7 +158,9 @@ local function parse_credits(raw: any, vendor: string, keys: { [string]: KeyRef 
 	return { cycle_day = day, key_name = key_name, keychain = keys[key_name] }, nil
 end
 
--- A validated account or the first invalid field path.
+-- A validated account or the first invalid field path. Spend is optional:
+-- an invalid credits block becomes the account's `credits_issue`, so only
+-- the spend report stops while the limits keep updating.
 local function configured_account(
 	raw: { [any]: any },
 	identifier: string,
@@ -189,10 +202,7 @@ local function configured_account(
 	if raw.codex_bin ~= nil and (is_claude or bin == nil) then
 		return nil, "codex_bin"
 	end
-	local credits, credits_error = parse_credits(raw.credits, vendor, keys)
-	if credits_error ~= nil then
-		return nil, credits_error
-	end
+	local credits, credits_field = parse_credits(raw.credits, vendor, keys)
 	return {
 		kind = "account",
 		id = identifier,
@@ -203,6 +213,7 @@ local function configured_account(
 		codex_home = if is_claude then nil else path,
 		codex_bin = bin,
 		credits = credits,
+		credits_issue = if credits_field ~= nil then { field = credits_field, reason = "invalid-config" } else nil,
 	},
 		nil
 end
@@ -302,6 +313,78 @@ local function parse_keys(raw: any): ({ [string]: KeyRef }, { Issue })
 	return keys, issues
 end
 
+-- A key one provider would receive (for an account's spend or the
+-- OpenRouter balance), or a Keychain item reserved for a provider.
+type Claim = { provider: string, item: KeyRef, spec: AccountSpec?, balance: boolean?, shared: boolean? }
+
+-- The Keychain item key `name` is read from (see secrets.argv).
+local function item_for(name: string, keys: { [string]: KeyRef }): KeyRef
+	return keys[name] or { service = secrets.SERVICE, account = name }
+end
+
+-- Whether two Keychain items may be one generic password. An item without
+-- an account is the first one its service finds, so it may be any item of
+-- that service. Keychain matching may ignore case, so case is ignored here.
+local function may_be_same(a: KeyRef, b: KeyRef): boolean
+	local x, y = a.account, b.account
+	return string.lower(a.service) == string.lower(b.service)
+		and (x == nil or y == nil or string.lower(x) == string.lower(y))
+end
+
+-- Keeps every key with one provider before anything reads it. A key name
+-- resolves to a single item, so comparing items also covers one name used
+-- for two providers and two names for one item. When two providers may
+-- claim the same item, no key involved is read: an account's spend gets a
+-- `credits_issue` in place of its `credits`. Accounts of one provider may
+-- share a key. Returns whether the OpenRouter balance's key is ambiguous.
+local function separate_keys(entries: { Entry }, keys: { [string]: KeyRef }, balance: boolean): boolean
+	local claims: { Claim } = {}
+	for _, entry in entries do
+		if entry.kind == "account" then
+			local spec = entry :: AccountSpec
+			local credits = spec.credits
+			if credits ~= nil then
+				table.insert(claims, {
+					provider = if spec.vendor == "claude" then "anthropic" else "openai",
+					item = item_for(credits.key_name, keys),
+					spec = spec,
+				})
+			end
+		end
+	end
+	if balance then
+		table.insert(claims, { provider = "openrouter", item = item_for(openrouter.KEY_NAME, keys), balance = true })
+	end
+	for _, reserved in RESERVED_KEYS do
+		table.insert(claims, { provider = reserved.provider, item = { service = secrets.SERVICE, account = reserved.name } })
+		local mapped = keys[reserved.name]
+		if mapped ~= nil then
+			table.insert(claims, { provider = reserved.provider, item = mapped })
+		end
+	end
+	for i, a in claims do
+		for j = i + 1, #claims do
+			local b = claims[j]
+			if a.provider ~= b.provider and may_be_same(a.item, b.item) then
+				a.shared, b.shared = true, true
+			end
+		end
+	end
+	local balance_shared = false
+	for _, claim in claims do
+		local spec = claim.spec
+		if not claim.shared then
+			continue
+		elseif spec ~= nil then
+			spec.credits = nil
+			spec.credits_issue = { field = "credits.admin_key", reason = "key-conflict" }
+		elseif claim.balance then
+			balance_shared = true
+		end
+	end
+	return balance_shared
+end
+
 -- Parses K1 settings without raising for invalid configuration.
 -- `raw` is the decoded config object.
 function settings.parse(
@@ -327,10 +410,15 @@ function settings.parse(
 		end
 	end
 
-	local openrouter = raw.openrouter
-	if openrouter ~= nil and type(openrouter) ~= "boolean" then
-		openrouter = nil
+	local balance = raw.openrouter
+	if balance ~= nil and type(balance) ~= "boolean" then
+		balance = nil
 		table.insert(issues, { field = "openrouter", reason = "invalid-value" })
+	end
+	if separate_keys(entries, keys, balance ~= false) then
+		-- No balance until the OpenRouter key has a Keychain item of its own.
+		balance = false
+		table.insert(issues, { field = "openrouter", reason = "key-conflict" })
 	end
 
 	local intervals, interval_issues = parse_intervals(raw.intervals)
@@ -347,7 +435,7 @@ function settings.parse(
 		end
 	end
 
-	return { entries = entries, openrouter = openrouter, intervals = intervals, issues = issues, keys = keys }
+	return { entries = entries, openrouter = balance, intervals = intervals, issues = issues, keys = keys }
 end
 
 return settings

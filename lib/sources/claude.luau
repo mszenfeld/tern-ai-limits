@@ -1,6 +1,7 @@
 --!strict
--- Claude usage from the status line and the plan from CLI auth status.
+-- Claude quota from the status line or /usage, checked against the CLI login.
 
+local usage = require("./claude_usage")
 local freshness = require("../freshness")
 local plans = require("../plans")
 local result = require("../result")
@@ -11,6 +12,11 @@ type Deps = types.Deps
 type AccountSpec = types.AccountSpec
 type SourceResult = types.SourceResult
 type Window = { kind: string, used_pct: number, reset_at: string }
+type Options = {
+	previous: { [string]: any }?,
+	mode: types.RefreshMode,
+	on_usage: (() -> ())?,
+}
 
 local claude = {}
 
@@ -22,7 +28,7 @@ function claude.directory(deps: Deps, config_dir: string?): string
 	return if config_dir ~= nil then util.normalize_path(config_dir) else deps.home .. "/.claude"
 end
 
-function claude.auth_status(deps: Deps, config_dir: string?, timeout_ms: number, done: (types.RunResult) -> ())
+local function auth_status(deps: Deps, config_dir: string?, timeout_ms: number, done: (types.RunResult) -> ())
 	-- An explicit override, even to ~/.claude, changes Claude Code's global
 	-- configuration file. Without one, launch exactly as the default CLI.
 	local timeout = math.min(timeout_ms, AUTH_TIMEOUT_MS)
@@ -88,47 +94,122 @@ local function read_snapshot(deps: Deps, spec: AccountSpec, now: number): Source
 	}
 end
 
+local function login_digest(deps: Deps, status: { [string]: any }): string?
+	-- Older CLIs and some sessions omit these fields. Never keep either
+	-- field itself, or mistake a known organization alone for a user.
+	local email, org = status.email, status.orgId
+	if type(email) ~= "string" or email == "" then
+		return nil
+	end
+	return deps.sha256_hex(deps.encode_json({ "claude-login", email, if type(org) == "string" then org else "" }, false))
+end
+
+local function always_alive(): boolean
+	return true
+end
+
 function claude.fetch(
 	deps: Deps,
 	spec: AccountSpec,
 	timeout_ms: number,
 	done: (SourceResult) -> (),
 	alive: (() -> boolean)?,
-	fallback: { run: () -> (), after: number? }?
+	options: Options?
 )
-	if alive ~= nil and not alive() then
+	local is_alive = alive or always_alive
+	if not is_alive() then
 		done(result.make("timeout"))
 		return
 	end
-	local now = deps.now()
-	local outcome = read_snapshot(deps, spec, now)
-	local data = outcome.data
-	local observed = outcome.observed_at
-	if fallback ~= nil then
-		if freshness.needs_claude_reading(outcome.state, observed, if data then data.windows else nil, now)
-			or (fallback.after ~= nil and observed ~= nil and observed <= fallback.after) then
-			fallback.run()
-			return
-		end
-	end
-	if spec.plan ~= nil or observed == nil or data == nil then
-		done(outcome)
+	local mode = if options ~= nil then options.mode else "due"
+	local previous = if options ~= nil then options.previous else nil
+	local reading = if mode == "usage" then nil else read_snapshot(deps, spec, deps.now())
+	if mode ~= "panel" and reading ~= nil and reading.observed_at == nil
+		and (previous == nil or (previous.fetched_at == nil and previous.claude_login == nil
+			and previous.claude_snapshot_after == nil)) then
+		done(reading)
 		return
 	end
 
-	-- This lookup is optional: don't turn usable limits into an error when the
-	-- CLI or its subscription field is unavailable. Keep only a known label.
-	claude.auth_status(deps, spec.config_dir, timeout_ms, function(auth)
-		if alive ~= nil and not alive() then
+	local start = deps.monotonic_ms()
+	auth_status(deps, spec.config_dir, timeout_ms, function(auth)
+		if not is_alive() then
 			return
 		end
-		if auth.status == 0 and not auth.timed_out and #auth.stdout <= MAX_AUTH_BYTES then
-			local decoded, status = deps.decode_json(auth.stdout)
-			if decoded and util.is_object(status) and status.loggedIn == true and status.authMethod == "claude.ai" then
-				data.plan = plans.label("claude", status.subscriptionType)
+		local remaining = timeout_ms - (deps.monotonic_ms() - start)
+		if auth.timed_out or remaining <= 0 then
+			done(result.make("timeout"))
+			return
+		end
+		local decoded = false
+		local status: any = nil
+		if (auth.status == 0 or auth.status == 1) and #auth.stdout <= MAX_AUTH_BYTES then
+			decoded, status = deps.decode_json(auth.stdout)
+		end
+		if not decoded or not util.is_object(status) or type(status.loggedIn) ~= "boolean"
+			or (status.loggedIn and type(status.authMethod) ~= "string") then
+			done(result.make("error", "claude-auth-unavailable"))
+			return
+		end
+
+		local now = deps.now()
+		if not status.loggedIn or status.authMethod ~= "claude.ai"
+			or (status.apiProvider ~= nil and status.apiProvider ~= "firstParty") then
+			done(result.make(if status.loggedIn then "no-credentials" else "not-logged-in", "claude-usage-login", nil, {
+				claude_snapshot_after = util.iso_utc(now),
+				claude_login_changed = true,
+			}))
+			return
+		end
+		if auth.status ~= 0 then
+			done(result.make("error", "claude-auth-unavailable"))
+			return
+		end
+
+		local login = login_digest(deps, status)
+		local prior_login = if previous == nil then nil else previous.claude_login
+		local changed = login ~= nil and prior_login ~= nil and login ~= prior_login
+		local after = if changed then now elseif previous ~= nil then util.parse_iso(previous.claude_snapshot_after) else nil
+		local plan = if spec.plan == nil then plans.label("claude", status.subscriptionType) else nil
+		local function complete(outcome: SourceResult)
+			outcome.data.claude_login = login or prior_login
+			outcome.data.claude_snapshot_after = if after ~= nil then util.iso_utc(after) else nil
+			outcome.data.claude_login_changed = if changed then true else nil
+			if freshness.current(outcome.state, false) then
+				outcome.data.plan = plan
+			end
+			done(outcome)
+		end
+
+		if reading ~= nil and after ~= nil and reading.observed_at ~= nil and reading.observed_at <= after then
+			reading = result.make("error", "claude-login-changed")
+		end
+		if mode == "panel" and reading ~= nil then
+			local fetched = if previous == nil then nil else util.parse_iso(previous.fetched_at)
+			if previous ~= nil and fetched ~= nil and not changed
+				and not freshness.needs_claude_reading(previous.state, fetched, previous.windows, now)
+				and (reading.observed_at == nil or reading.observed_at <= fetched) then
+				complete({
+					state = previous.state,
+					observed_at = fetched,
+					data = { windows = previous.windows, reading_source = previous.reading_source },
+				})
+				return
 			end
 		end
-		done(outcome)
+
+		local on_usage = if options == nil then nil else options.on_usage
+		local need_usage = reading == nil or (mode == "panel" and on_usage ~= nil
+			and freshness.needs_claude_reading(reading.state, reading.observed_at, reading.data.windows, now))
+		if need_usage then
+			if on_usage ~= nil then
+				on_usage()
+			end
+			local dir = if spec.config_dir == nil then "" else claude.directory(deps, spec.config_dir)
+			usage.fetch(deps, dir, plan, remaining, complete, is_alive)
+		elseif reading ~= nil then
+			complete(reading)
+		end
 	end)
 end
 

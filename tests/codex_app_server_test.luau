@@ -133,7 +133,7 @@ t.test("codex: read-only handshake handles split frames, notifications and wrong
 	local initialize = session.writes[1]
 	t.eq(initialize.method, "initialize")
 	t.eq(type(initialize.params.clientInfo.name), "string")
-	t.eq(type(initialize.params.clientInfo.version), "string")
+	t.eq(initialize.params.clientInfo.version, require("../lib/version"))
 	local reply = session.reply({ id = initialize.id, result = { userAgent = "codex-test" } })
 	launch.opts.stdout(session.reply({ method = "future/notice", params = { text = "ignored" } })
 		.. session.reply({ id = "wrong", error = { code = -32601 } }) .. string.sub(reply, 1, 10))

@@ -73,6 +73,8 @@ end
 
 local STORE_KEY = '"AI Limits: Store API key…"'
 local WITHIN_MINUTE = "within a minute"
+-- Whose Admin API key an account's spend report needs, by vendor.
+local ADMIN_PROVIDERS: { [string]: string } = { claude = "Anthropic", codex = "OpenAI" }
 
 local function resets(x: string): string
 	return "resets " .. x
@@ -93,7 +95,7 @@ M.text = {
 	title = "AI Limits",
 	loading = "Reading AI limits…",
 	refresh = "Refresh",
-	refreshing = "Refreshing",
+	refreshing = "Refreshing…",
 	tabs = { overview = "Overview", details = "Details" },
 	updated = function(ago: string): string
 		return "last successful read " .. ago .. " ago"
@@ -151,6 +153,7 @@ M.text = {
 		stale = "stale reading",
 		stale_hint = "Claude Code has not reported usage in the last 5 minutes.",
 		awaiting_reading = "Waiting for a fresh usage reading",
+		reading = "Reading usage limits…",
 		some_elapsed = "Some usage windows have reset since the last reading.",
 	},
 	details = {
@@ -213,6 +216,8 @@ M.text = {
 		no_session = "The last Claude Code reading reported a weekly limit but no 5-hour limit.",
 		not_logged_in = "No Codex login. Run codex login with this CODEX_HOME.",
 		claude_statusline_missing = "Press Refresh to run Claude Code /usage, or enable the status line helper for automatic readings.",
+		claude_auth_unavailable = "Could not check the Claude Code login. Check that Tern can run claude, then press Refresh.",
+		claude_login_changed = "The Claude Code login changed. Press Refresh or wait for a new status line reading.",
 		claude_usage_login = "Sign in to Claude Code with this subscription, then press Refresh.",
 		claude_usage_setup = "Finish Claude Code’s setup for this profile, then press Refresh.",
 		claude_usage_unavailable = "Could not read the Claude Code /usage panel. Check /usage in this profile, then retry.",
@@ -241,12 +246,32 @@ M.text = {
 				then "Request failed (HTTP " .. tostring(code) .. ")."
 				else "Request failed."
 		end,
-		key_rejected = function(code: any): string
-			local status = if type(code) == "number" then " (HTTP " .. tostring(code) .. ")" else ""
-			return "Key rejected" .. status .. ". For OpenRouter use a Management key."
+		-- The fix depends on the source: spend needs the provider's Admin API
+		-- key, the balance an OpenRouter Management key.
+		key_rejected = function(code: any, kind: string?, vendor: any): string
+			local text = "Key rejected" .. (if type(code) == "number" then " (HTTP " .. tostring(code) .. ")" else "") .. "."
+			if kind == "balance" then
+				return text .. " Use an OpenRouter Management key."
+			elseif kind == "credits" then
+				local provider = ADMIN_PROVIDERS[vendor]
+				return text
+					.. " Store an "
+					.. (if provider ~= nil then provider .. " " else "")
+					.. "Admin API key; a regular API key can't read costs."
+			end
+			return text
 		end,
 		invalid_config = function(field: string): string
 			return "Invalid account entry (" .. field .. ")."
+		end,
+		invalid_spend = function(field: string): string
+			return "Invalid spend setting (" .. field .. '). Fix it with "AI Limits: Edit settings".'
+		end,
+		key_conflict = function(key: string): string
+			return "AI Limits doesn't read "
+				.. key
+				.. ": another provider's key may be in the same Keychain item. Give each provider its own key "
+				.. "name and Keychain item; in keys, providers can share a service only with different accounts."
 		end,
 		too_many = "More than 8 accounts; this one is skipped.",
 		network = "The source could not be reached because of a network error.",
@@ -448,6 +473,8 @@ local STATES: { [string]: { label: string, level: Level } } = {
 local SIMPLE_HINTS: { [string]: string } = {
 	["keychain-denied"] = T.hint.keychain_denied,
 	["claude-statusline-missing"] = T.hint.claude_statusline_missing,
+	["claude-auth-unavailable"] = T.hint.claude_auth_unavailable,
+	["claude-login-changed"] = T.hint.claude_login_changed,
 	["claude-usage-login"] = T.hint.claude_usage_login,
 	["claude-usage-setup"] = T.hint.claude_usage_setup,
 	["claude-usage-unavailable"] = T.hint.claude_usage_unavailable,
@@ -463,10 +490,12 @@ local SIMPLE_HINTS: { [string]: string } = {
 	["bad-response"] = T.hint.bad_response,
 	["too-many-accounts"] = T.hint.too_many,
 	["invalid-header"] = T.hint.invalid_header,
+	["key-conflict"] = T.hint.key_conflict("this Admin key"),
 }
 
--- The label, level and hint of a limits, credits or balance record.
-function M.state_text(source: any, kind: string, _vendor: any): StateText
+-- The label, level and hint of a limits, credits or balance record. The
+-- account's `vendor` names whose Admin API key a rejected spend key needs.
+function M.state_text(source: any, kind: string, vendor: any): StateText
 	local state = if type(source) == "table" then source.state else nil
 	local entry = if state == nil then { label = T.state.not_read, level = "muted" :: Level } else STATES[state] or STATES.error
 	local hint: string? = nil
@@ -492,9 +521,10 @@ function M.state_text(source: any, kind: string, _vendor: any): StateText
 		elseif reason == "http" then
 			hint = T.hint.http(source.http_status)
 		elseif reason == "key-rejected" then
-			hint = T.hint.key_rejected(source.http_status)
+			hint = T.hint.key_rejected(source.http_status, kind, vendor)
 		elseif reason == "invalid-config" then
-			hint = T.hint.invalid_config(if type(source.field) == "string" then source.field else T.hint.unknown_field)
+			local field = if type(source.field) == "string" then source.field else T.hint.unknown_field
+			hint = if kind == "credits" then T.hint.invalid_spend(field) else T.hint.invalid_config(field)
 		end
 	end
 	return {
@@ -553,6 +583,10 @@ function M.source_description(account: any, kind: string): string
 		return T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
+	if credits.reason == "invalid-config" or credits.reason == "key-conflict" then
+		-- Spend settings that can't be used: no API is read.
+		return T.source.config
+	end
 	return if credits.provider == "anthropic"
 		then T.source.anthropic_spend(credits.key_name, credits.key_service)
 		else T.source.openai_spend(credits.key_name, credits.key_service)
@@ -574,6 +608,9 @@ function M.issue_hint(issue: any): string
 		return T.hint.config_invalid_json
 	elseif reason == "storage-error" then
 		return T.hint.storage_error
+	elseif reason == "key-conflict" then
+		-- Accounts report theirs on their spend; only OpenRouter's is a setting.
+		return T.hint.key_conflict("the OpenRouter key")
 	end
 	return T.hint.config_invalid(field)
 end

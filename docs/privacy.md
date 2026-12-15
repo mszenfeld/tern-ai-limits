@@ -11,12 +11,12 @@ it needs to display. There is no telemetry.
 | Source | What AI Limits uses |
 | --- | --- |
 | Claude Code status line | The optional helper writes `ai-limits-status.json` in the Claude profile directory. The file is owner-only and contains the time, usage percentages, and reset times. It excludes session and project data. AI Limits reads only regular files up to 8 KiB. |
-| Claude Code plan | `claude auth status` runs for the selected profile. AI Limits keeps only a recognized plan label, not the email, organization details, or raw output. It skips this lookup if you set `plan`. |
-| Claude Code `/usage` | Used when you press Refresh or open the panel without a current reading. After checking the subscription login, AI Limits opens `/usage` in a private, empty directory under its plugin data folder. It disables user hooks, MCP servers, Remote Control startup and prompt history for that process. Claude Code handles authentication and the quota request. AI Limits parses terminal output in memory and keeps only the shared windows, reset times, read time, and recognized plan. |
+| Claude Code login and plan | `claude auth status` checks the selected profile before AI Limits shows a current reading, even if you set `plan`. When the CLI returns an email and optional organization ID, AI Limits keeps a local digest to detect a changed login. It does not keep those fields or the raw output. If the CLI confirms a login change, an older status-line snapshot is ignored. The status-line data itself does not identify the account. |
+| Claude Code `/usage` | Used when you press Refresh or open the panel without a current reading. After checking the subscription login, AI Limits opens `/usage` in a private, empty directory under its plugin data folder. It accepts Claude Code's folder-trust prompt for that directory; Claude Code can remember the choice. The probe disables user hooks, MCP servers, Remote Control startup and prompt history. Claude Code handles authentication and the quota request. AI Limits parses terminal output in memory and keeps only the shared windows, reset times, read time, and recognized plan. |
 | Codex | AI Limits starts `codex app-server --listen stdio://` with the selected `CODEX_HOME`. It calls `account/read` without asking for a token refresh, then `account/rateLimits/read` for a ChatGPT login. Codex handles authentication and its network requests. AI Limits does not keep account identifiers or emails from the replies, start a thread, or make model requests. |
 
-To stop automatic Claude Code collection, remove the helper from your status
-line and delete `ai-limits-status.json` from the profile directory.
+To stop automatic Claude Code collection or remove the plugin, see
+[Remove AI Limits](setup.md#remove-ai-limits).
 
 ## Optional API features
 
@@ -39,18 +39,18 @@ Requests run through `/usr/bin/curl -q --config -`. The URL and headers go to
 curl on stdin, so credentials don't appear in process arguments. `-q` skips
 the user's `.curlrc`. Requests allow HTTPS only, refuse keys that contain
 control characters, and never follow redirects. They have a time limit and
-stop downloads at 1 MiB. The user agent is `tern-ai-limits/0.1.0`. AI Limits
-uses curl instead of `tern.fetch` because `tern.fetch` follows redirects and
-would forward `x-api-key`.
+stop downloads at 1 MiB. The user agent uses the plugin version:
+`tern-ai-limits/<version>`. AI Limits uses curl instead of `tern.fetch`
+because `tern.fetch` follows redirects and would forward `x-api-key`.
 
 ## What stays on disk
 
 The plugin's `kv.json` holds its `cache` and `history` entries. The cache
 holds display data: usage and balances, names and labels, states, times, and
 key names. It doesn't hold tokens, key values, credential paths, or raw
-responses. A digest separates readings for different profile directories or
-Keychain items. Upgrades from versions that handled CLI logins directly drop
-old subscription readings and keep optional API readings if the digests match.
+responses. Digests separate readings for different profile directories,
+known Claude logins, and Keychain items. An upgrade from a version that
+handled CLI login files directly clears the old unbound readings.
 
 Chart history keeps the main window's kind, model, reset time and length,
 plus time and usage samples. It stores one reading per two-hour slot (up to

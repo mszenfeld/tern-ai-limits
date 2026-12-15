@@ -25,6 +25,8 @@ the widget and card also show your organization's reported costs.
 ## Panel
 
 Open **AI Limits: Show limits** or press ⌥⇧⌘U (Ctrl+Alt+Shift+M elsewhere).
+Pulsing dots mark limits that are being read. Any windows that still have
+a current reading stay visible.
 In **Overview**, the tick on a usage bar shows where you'd be at an even pace.
 Open **Reset details** to see how much you might have left in the other
 windows at the next reset. `Runs out in ~…` and `~…% left at reset` use your
@@ -83,7 +85,19 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
   percentages in Overview. A slow or failing source doesn't hide the others.
   Claude `/usage` attempts for the same account are at least 30 seconds apart.
 
-If you're still stuck, [open an issue](https://github.com/mszenfeld/tern-ai-limits/issues/new)
-with your macOS, Tern, and provider CLI versions and the first step that failed.
-Leave out keys, tokens and full configuration files. Hide any account names
-in screenshots that you don't want to share.
+## Report a problem
+
+[Open an issue](https://github.com/mszenfeld/tern-ai-limits/issues/new) with:
+
+- The `ai-limits` line from `tern plugin list`. For a Git install, include the
+  commit printed at install time, or the `commit` field from
+  `ai-limits/.tern-origin.json` inside `tern plugin dir`. For a linked checkout,
+  include `git rev-parse HEAD` and say if it has local changes.
+- Your macOS version, `tern --version` and the version of the affected provider
+  CLI (`claude --version` or `codex --version`).
+- The first step that failed, what you expected and what you saw in
+  **Details**, if available.
+
+Leave out keys, tokens, private paths, full configuration files and raw
+provider output. Hide account names and email addresses in any screenshots
+or copied error messages.

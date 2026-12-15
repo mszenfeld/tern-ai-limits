@@ -25,12 +25,11 @@ export type PanelState = {
 	show_reset_details: boolean?,
 }
 
--- What a render needs besides the payload: whether a refresh runs, the
--- `openrouter` setting (nil: read the balance once a key is stored), the
--- readings the trend charts draw, the intervals Details counts down, and
--- the pane's width in terminal cells for Overview.
+-- The active refresh and which accounts' limits it reads, plus layout and
+-- history that are not part of the status payload.
 export type RenderOpts = {
 	refreshing: boolean,
+	refreshing_limits: { [string]: boolean }?,
 	pane_cols: number?,
 	openrouter: boolean?,
 	history: history.History?,
@@ -210,16 +209,18 @@ local function sources(payload: Payload, balances: { any }, now: number?): { Sou
 			setting = not valid,
 		})
 		if valid then
+			local credits = account.credits
+			local bad_settings = credits.reason == "invalid-config" or credits.reason == "key-conflict"
 			table.insert(out, {
 				id = unique(used, id .. ":credits"),
 				item = T.details.spend_item(who),
 				icon = icon,
 				description = format.source_description(account, "credits"),
-				state = format.state_text(account.credits, "credits", account.vendor),
-				record = account.credits,
+				state = format.state_text(credits, "credits", account.vendor),
+				record = credits,
 				job = "costs",
 				account = account,
-				setting = false,
+				setting = bad_settings,
 			})
 		end
 	end
@@ -333,6 +334,10 @@ end
 function M.new(ui: UI): View
 	local function note(key: string, text: string, token: string?): Node
 		return ui.node("text", { key = key, spans = { ui.span(text, token or "muted") } })
+	end
+
+	local function activity(key: string, text: string): Node
+		return ui.node("spinner", { key = key, style = "dots", label = { ui.span(text, "muted") } })
 	end
 
 	-- A value in mono, colored by its level ("12% left").
@@ -550,24 +555,16 @@ function M.new(ui: UI): View
 		end
 		local since = f.since(payload.updated_at)
 		table.insert(facts, if since ~= nil then T.updated(since) else T.not_read)
-		local controls: { Node } = {}
-		if refreshing then
-			table.insert(controls, with(ui.badge(T.refreshing, "pending"), { key = "busy" }))
-		end
-		table.insert(
-			controls,
-			ui.button(T.refresh, {
+		local meta = "   " .. table.concat(facts, " · ")
+		return ui.node("row", { key = "head", justify = "between", align = "center", wrap = true, gap = "sm" }, {
+			ui.node("text", { key = "title", spans = { ui.span(T.title, "title"), ui.span(meta, "muted") } }),
+			ui.button(if refreshing then T.refreshing else T.refresh, {
 				key = "refresh",
 				icon = "repeat",
 				keys = { "r" },
 				busy = refreshing,
 				actions = { click = "refresh" },
-			})
-		)
-		local meta = "   " .. table.concat(facts, " · ")
-		return ui.node("row", { key = "head", justify = "between", align = "center", wrap = true, gap = "sm" }, {
-			ui.node("text", { key = "title", spans = { ui.span(T.title, "title"), ui.span(meta, "muted") } }),
-			ui.node("row", { key = "end", gap = "sm", align = "center", wrap = true }, controls),
+			}),
 		})
 	end
 
@@ -719,18 +716,19 @@ function M.new(ui: UI): View
 	-- Usage windows and their reset forecasts, the trend and the Codex
 	-- credits, then the API block. Failed reads get a badge in the header
 	-- and a hint below it.
-	local function account_card(account: any, key: string, f: F, h: history.History?, show_reset_details: boolean): Node
+	local function account_card(
+		account: any, key: string, f: F, h: history.History?, show_reset_details: boolean, reading: boolean
+	): Node
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
 		local body: { Node } = {}
 		local claude = account.vendor == "claude"
 		local stale = freshness.stale_claude(account.vendor, limits.fetched_at, f.now)
 		local current_limits = freshness.current(limits.state, stale)
+		local stale_reading = stale and freshness.current(limits.state, false)
 
 		local status: Node? = nil
-		if stale and freshness.current(limits.state, false) then
-			table.insert(body, note("awaiting", T.limits.awaiting_reading))
-		elseif not current_limits then
+		if not current_limits and not stale_reading and (limits.state ~= nil or not reading) then
 			local state = format.state_text(limits, "limits", account.vendor)
 			status = with(ui.badge(state.label, VIEW_TONE[state.level]), { key = "status" })
 			if state.hint ~= nil then
@@ -744,10 +742,12 @@ function M.new(ui: UI): View
 		end
 		local forecasts: { { Spans } }? = nil
 		local all_elapsed = #windows > 0
+		local any_elapsed = false
 		for i, window in windows do
 			local reset = util.parse_iso(window.reset_at)
 			local elapsed = reset ~= nil and reset <= f.now
 			all_elapsed = all_elapsed and elapsed
+			any_elapsed = any_elapsed or elapsed
 			local current = current_limits and not elapsed
 			if claude and not current then
 				continue
@@ -775,15 +775,17 @@ function M.new(ui: UI): View
 				forecasts = items
 			end
 		end
+		if reading and (not current_limits or any_elapsed or #windows == 0) then
+			table.insert(body, activity("reading", T.limits.reading))
+		elseif stale_reading or (current_limits and all_elapsed) then
+			table.insert(body, note("awaiting", T.limits.awaiting_reading))
+		elseif limits.state == "ok" and #windows == 0 then
+			table.insert(body, note("no-windows", T.limits.no_windows))
+		end
 		if forecasts ~= nil then
 			table.insert(body, with(ui.section(T.reset.details, {
 				with(ui.kv(forecasts), { key = "forecast" }),
 			}), { key = "reset-details", collapsible = true, collapsed = not show_reset_details }))
-		end
-		if limits.state == "ok" and not stale and #windows == 0 then
-			table.insert(body, note("no-windows", T.limits.no_windows))
-		elseif current_limits and all_elapsed then
-			table.insert(body, note("awaiting", T.limits.awaiting_reading))
 		end
 		local chart = if current_limits and not all_elapsed then trend(account, windows, f, h) else nil
 		if chart ~= nil then
@@ -864,16 +866,18 @@ function M.new(ui: UI): View
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	local function render_card(card: Card, f: F, h: history.History?, show_reset_details: boolean): Node
-		return if card.balance
-			then balance_card(card.record, card.key, f, h)
-			else account_card(card.record, card.key, f, h, show_reset_details)
+	local function render_card(card: Card, f: F, opts: RenderOpts, show_reset_details: boolean): Node
+		if card.balance then
+			return balance_card(card.record, card.key, f, opts.history)
+		end
+		local reading = opts.refreshing_limits ~= nil and opts.refreshing_limits[card.record.id] == true
+		return account_card(card.record, card.key, f, opts.history, show_reset_details, reading)
 	end
 
 	local function grid(cards: { Card }, selected: number, f: F, opts: RenderOpts, show_reset_details: boolean): Node
 		local nodes: { Node } = {}
 		for i, card in cards do
-			local node = render_card(card, f, opts.history, show_reset_details)
+			local node = render_card(card, f, opts, show_reset_details)
 			nodes[i] = if i == selected then with(node, { selected = true }) else node
 		end
 		local role = if #cards > 1 and card_columns(opts.pane_cols) == 2 then WIDE_CARDS_ROLE else CARDS_ROLE
@@ -1088,7 +1092,7 @@ function M.new(ui: UI): View
 		if state.preview and cards ~= nil and #cards > 0 then
 			local role = if #cards >= 3 then PREVIEW_ROLE .. "-tall" else PREVIEW_ROLE
 			table.insert(page, ui.node("col", { key = "view", role = role }, {
-				render_card(cards[card_index(cards, state.card)], f, opts.history, show_reset_details),
+				render_card(cards[card_index(cards, state.card)], f, opts, show_reset_details),
 			}))
 			return layout(page, ui.node("row", { key = "preview-nav", justify = "between", align = "center", wrap = true }, {
 				legend(PREVIEW_LEGEND),
@@ -1106,7 +1110,7 @@ function M.new(ui: UI): View
 		end
 		local entries = if state.tab == "details" then DETAILS_LEGEND else OVERVIEW_LEGEND
 		if loading then
-			table.insert(page, ui.node("shimmer", { key = "view", text = T.loading }))
+			table.insert(page, activity("view", T.loading))
 		elseif state.tab == "details" then
 			table.insert(page, details(listed, state, f, opts.intervals))
 		elseif cards ~= nil and #cards > 0 then

@@ -2,15 +2,12 @@
 -- Manual quota reads use Claude Code's own /usage dialog, never the CLI's
 -- credential store. Headless /usage only reports session cost and tokens.
 
-local claude = require("./claude")
-local plans = require("../plans")
 local result = require("../result")
 local screen = require("../usage_screen")
 local types = require("../types")
 local util = require("../util")
 
 type Deps = types.Deps
-type AccountSpec = types.AccountSpec
 type SourceResult = types.SourceResult
 type Window = { kind: string, used_pct: number, reset_at: string }
 
@@ -238,34 +235,13 @@ local function probe(deps: Deps, directory: string, plan: string?, timeout_ms: n
 	end)
 end
 
-function M.fetch(deps: Deps, spec: AccountSpec, timeout_ms: number, done: (SourceResult) -> (), alive: () -> boolean)
+-- The caller has already checked the subscription login for this profile.
+function M.fetch(deps: Deps, directory: string, plan: string?, timeout_ms: number, done: (SourceResult) -> (), alive: () -> boolean)
 	if deps.platform ~= "macos" or not deps.exists("/usr/bin/expect") then
 		done(result.make("error", "claude-usage-unavailable"))
 		return
 	end
-	local dir = if spec.config_dir == nil then "" else claude.directory(deps, spec.config_dir)
-	local start = deps.monotonic_ms()
-	claude.auth_status(deps, spec.config_dir, timeout_ms, function(auth)
-		if not alive() then
-			return
-		end
-		local remaining_ms = timeout_ms - (deps.monotonic_ms() - start)
-		if auth.timed_out or remaining_ms <= 0 then
-			done(result.make("timeout"))
-			return
-		end
-		if auth.status ~= 0 or #auth.stdout > 16384 then
-			done(result.make("error", "claude-usage-login"))
-			return
-		end
-		local decoded, status = deps.decode_json(auth.stdout)
-		if not decoded or not util.is_object(status) or status.loggedIn ~= true or status.authMethod ~= "claude.ai"
-			or (status.apiProvider ~= nil and status.apiProvider ~= "firstParty") then
-			done(result.make("error", "claude-usage-login"))
-			return
-		end
-		probe(deps, dir, plans.label("claude", status.subscriptionType), remaining_ms, done, alive)
-	end)
+	probe(deps, directory, plan, timeout_ms, done, alive)
 end
 
 return M

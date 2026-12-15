@@ -49,6 +49,9 @@ export type Deps = {
 	warn: (message: string) -> (),
 }
 
+-- A settings problem: the field path and a fixed reason code.
+export type Issue = { field: string, reason: string }
+
 -- Where an API key lives in the macOS Keychain: a generic password by
 -- service, and by account when the service holds several.
 export type KeyRef = { service: string, account: string? }
@@ -67,6 +70,10 @@ export type AccountSpec = {
 	codex_home: string?,
 	codex_bin: string?,
 	credits: Credits?,
+	-- Why the spend settings can't be used, with `credits` nil: an invalid
+	-- credits block ("invalid-config") or a key another provider may share
+	-- ("key-conflict"). Only the spend report stops; the limits still update.
+	credits_issue: Issue?,
 }
 
 export type InvalidAccount = {
@@ -82,10 +89,10 @@ export type Entry = AccountSpec | InvalidAccount
 
 export type Intervals = { windows: number, costs: number, balance: number }
 
-export type Issue = { field: string, reason: string }
-
 export type Settings = {
 	entries: { Entry },
+	-- nil is auto mode. false also when the OpenRouter key may share a
+	-- Keychain item with another provider's key (a "key-conflict" issue).
 	openrouter: boolean?,
 	intervals: Intervals,
 	issues: { Issue },

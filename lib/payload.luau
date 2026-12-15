@@ -6,6 +6,7 @@ local due = require("./due")
 local freshness = require("./freshness")
 local types = require("./types")
 local util = require("./util")
+local version = require("./version")
 
 type Settings = types.Settings
 type Cache = types.Cache
@@ -20,7 +21,7 @@ local payload = {}
 
 payload.KIND = "ai-limits/status"
 payload.SCHEMA = 1
-payload.VERSION = "0.1.0"
+payload.VERSION = version
 
 local CREDIT_DATA_FIELDS = {
 	"provider",
@@ -106,6 +107,16 @@ end
 
 local function credits(spec: AccountSpec, record: Row?): Row
 	local provider = if spec.vendor == "claude" then "anthropic" else "openai"
+	local issue = spec.credits_issue
+	if issue ~= nil then
+		-- Spend settings that can't be used: their error, never a cached reading.
+		local out = status(nil)
+		out.state = "error"
+		out.reason = issue.reason
+		out.field = issue.field
+		out.provider = provider
+		return out
+	end
 	local out: Row
 	if spec.credits == nil then
 		out = status(if record ~= nil and record.state == "not-configured" then record else nil)

@@ -1,5 +1,6 @@
 local t = require("./support/t")
 local fake = require("./support/fake")
+local fixture = require("./support/fixture")
 local claude = require("../lib/sources/claude")
 local types = require("../lib/types")
 
@@ -64,7 +65,11 @@ t.test("Claude status line: explicit profile does not fall back to another profi
 	t.eq(read(deps, configured), {
 		state = "no-session",
 		observed_at = OBSERVED,
-		data = { plan = "Team", windows = { { kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" } } },
+		data = {
+			plan = "Team",
+			claude_login = deps.sha256_hex(deps.encode_json({ "claude-login", "a@example.invalid", "" }, false)),
+			windows = { { kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" } },
+		},
 	})
 	t.eq(deps.calls.read, { WORK_FILE, WORK_FILE })
 	t.eq(deps.calls.run, {
@@ -74,15 +79,7 @@ end)
 
 t.test("Claude status line: zero is a reading and polling preserves observation time", function()
 	local deps = fake.deps({ home = HOME, now = NOW })
-	snapshot(deps, FILE, {
-		schema = 1,
-		observed_at = OBSERVED,
-		five_hour = SESSION,
-		seven_day = WEEK,
-		plan = "legacy plan",
-		extra_usage = { used = 3 },
-		seven_day_opus = WEEK,
-	})
+	deps.files[FILE] = fixture.text("claude-statusline-snapshot.json")
 	local expected = {
 		state = "ok",
 		observed_at = OBSERVED,
@@ -94,6 +91,10 @@ t.test("Claude status line: zero is a reading and polling preserves observation 
 		},
 	}
 	t.eq(read(deps), expected)
+	local ok, raw = deps.decode_json(deps.files[FILE])
+	t.truthy(ok)
+	raw.plan, raw.extra_usage, raw.seven_day_opus = "legacy plan", { used = 3 }, WEEK
+	snapshot(deps, FILE, raw)
 	fake.set_now(deps, NOW + 120)
 	t.eq(read(deps), expected)
 end)
@@ -122,31 +123,42 @@ t.test("Claude auth status: show the reported plan without guessing a Max multip
 	end
 end)
 
-t.test("Claude auth status: unavailable metadata doesn't break a valid usage reading", function()
+t.test("Claude auth status: unavailable login is not a reading or a confirmed logout", function()
 	local deps = fake.deps({ home = HOME, now = NOW })
 	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
 	for _, reply in {
 		{ status = 127 },
-		{ status = -1, timed_out = true },
 		{ stdout = "{" },
 		{ stdout = string.rep(" ", 16385) },
-		{ stdout = '{"loggedIn":false,"authMethod":"claude.ai","subscriptionType":"max"}' },
-		{ stdout = '{"loggedIn":true,"authMethod":"api_key","subscriptionType":"max"}' },
-		{ stdout = '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"private-email@example.invalid"}' },
 	} do
 		deps.claude_auth[DEFAULT_DIR] = reply
 		local outcome = read(deps)
-		t.eq(outcome.state, "ok")
-		t.eq(outcome.observed_at, OBSERVED)
-		t.eq(outcome.data, { windows = { { kind = "session", used_pct = 0, reset_at = "2026-01-01T01:00:00Z" } } })
+		t.eq({ outcome.state, outcome.reason, outcome.data }, { "error", "claude-auth-unavailable", {} })
+		t.eq(outcome.observed_at, nil)
 	end
+	deps.claude_auth[DEFAULT_DIR] = { status = -1, timed_out = true }
+	t.eq(read(deps).state, "timeout")
+
+	deps.claude_auth[DEFAULT_DIR] = { stdout = '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"unknown"}' }
+	local outcome = read(deps)
+	t.eq(outcome.state, "ok", "a missing plan label does not invalidate a verified login")
+	t.eq(outcome.data.plan, nil)
 end)
 
-t.test("Claude auth status: a configured plan needs no CLI lookup", function()
+t.test("Claude auth status: logout and API-key login invalidate a snapshot even with a configured plan", function()
 	local deps = fake.deps({ home = HOME, now = NOW })
 	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
-	t.eq(read(deps, nil, nil, "Max (5×)").state, "ok")
-	t.eq(deps.calls.run, {})
+	for _, case in {
+		{ { status = 1, stdout = '{"loggedIn":false,"authMethod":"none"}' }, "not-logged-in" },
+		{ { stdout = '{"loggedIn":true,"authMethod":"api_key","subscriptionType":"max"}' }, "no-credentials" },
+		{ { stdout = '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"thirdParty"}' }, "no-credentials" },
+	} do
+		deps.claude_auth[DEFAULT_DIR] = case[1]
+		local outcome = read(deps, nil, nil, "Max (5×)")
+		t.eq({ outcome.state, outcome.reason }, { case[2], "claude-usage-login" })
+		t.eq(outcome.data.windows, nil)
+		t.eq(outcome.data.claude_login_changed, true)
+	end
 end)
 
 t.test("Claude status line: unreadable, oversized and invalid JSON are bad responses", function()

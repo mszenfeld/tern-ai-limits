@@ -6,6 +6,7 @@ local plans = require("../plans")
 local result = require("../result")
 local types = require("../types")
 local util = require("../util")
+local version = require("../version")
 
 type Deps = types.Deps
 type AccountSpec = types.AccountSpec
@@ -17,7 +18,8 @@ local MAX_FRAME_BYTES = 256 * 1024
 
 -- The only messages this client sends. Stdin and client metadata contain
 -- no account or credential data.
-local INITIALIZE = '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tern_ai_limits","title":"AI Limits","version":"0.1.0"}}}\n'
+local INITIALIZE = '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tern_ai_limits","title":"AI Limits","version":"'
+	.. version .. '"}}}\n'
 local INITIALIZED = '{"method":"initialized"}\n'
 local READ_ACCOUNT = '{"id":2,"method":"account/read","params":{"refreshToken":false}}\n'
 local READ_LIMITS = '{"id":3,"method":"account/rateLimits/read"}\n'

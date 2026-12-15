@@ -16,8 +16,8 @@ checkout and want to switch to the installed copy, run
 
 Sign in to Claude Code with your subscription and make sure Tern can run
 `claude` from its `PATH`. When you open the panel, AI Limits checks any Claude
-account that doesn't have a current reading. It uses a fresh status line
-reading if one is available, or reads Claude Code's `/usage` panel. To check
+account's login before showing its reading. If it needs a new one, it uses
+a fresh status line snapshot or reads Claude Code's `/usage` panel. To check
 again, press **Refresh** in the panel or on the widget for that account.
 
 On macOS, reading [`/usage`](https://code.claude.com/docs/en/commands#all-commands)
@@ -70,6 +70,20 @@ If you already have a status line, pass its executable and arguments after
 Both commands receive the same input, so your existing status line stays
 visible. If the original command uses pipes or redirections, put it in a
 script and pass the script after `--`.
+
+## Remove AI Limits
+
+If you set up the Claude Code helper, restore your original `statusLine`
+command in the profile's `settings.json` before removing the plugin. If
+you used `--`, the command after it is your original. If you had no
+status line before, remove the `statusLine` setting. Delete the
+`ai-limits-status.json` snapshot if you no longer want it.
+
+Remove the installed plugin with `tern plugin remove ai-limits`. For a
+linked checkout, use `tern plugin unlink ai-limits` instead. Remove any
+AI Limits widgets from the widget bar. To remove keys you no longer use,
+delete their `tern-ai-limits` entries in Keychain Access. Leave mapped
+entries in place if another tool uses them.
 
 ## Codex
 

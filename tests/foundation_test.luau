@@ -261,16 +261,7 @@ t.test("settings: validation errors name the exact field", function()
 		{ account({ vendor = "codex", codex_home = "relative" }), "codex_home" },
 		{ account({ vendor = "codex", codex_bin = "relative" }), "codex_bin" },
 		{ account({ vendor = "claude", codex_bin = "/synthetic/codex" }), "codex_bin" },
-		{ account({ credits = "wrong" }), "credits" },
-		{ account({ credits = {} }), "credits.cycle_day" },
-		{ account({ credits = { cycle_day = 32 } }), "credits.cycle_day" },
-		{ account({ credits = { cycle_day = 0 } }), "credits.cycle_day" },
-		{ account({ credits = { cycle_day = 1.5 } }), "credits.cycle_day" },
-		{ account({ credits = { cycle_day = 10, admin_key = "bad" } }), "credits.admin_key" },
-		{ account({ credits = { cycle_day = 10, admin_key = "A" } }), "credits.admin_key" },
-		{ account({ credits = { cycle_day = 10, admin_key = string.rep("A", 65) } }), "credits.admin_key" },
-		{ account({ credits = { cycle_day = 10, admin_key = "BAD\n" } }), "credits.admin_key" },
-		{ account({ credits = { cycle_day = 10, extra = true } }), "credits.extra" },
+		{ account({ plan = "promax", credits = { cycle_day = 0 } }), "plan" },
 	}
 	for index, case in cases do
 		local entry = one(case[1])
@@ -278,6 +269,36 @@ t.test("settings: validation errors name the exact field", function()
 	end
 	local not_object = one("not-an-account")
 	t.eq(not_object, { kind = "invalid", id = "#1", label = "#1", reason = "invalid-config" })
+end)
+
+t.test("settings: an invalid credits block stops only the spend report", function()
+	local cases = {
+		{ "wrong", "credits" },
+		{ {}, "credits.cycle_day" },
+		{ { cycle_day = 32 }, "credits.cycle_day" },
+		{ { cycle_day = 0 }, "credits.cycle_day" },
+		{ { cycle_day = 1.5 }, "credits.cycle_day" },
+		{ { cycle_day = 10, admin_key = "bad" }, "credits.admin_key" },
+		{ { cycle_day = 10, admin_key = "A" }, "credits.admin_key" },
+		{ { cycle_day = 10, admin_key = string.rep("A", 65) }, "credits.admin_key" },
+		{ { cycle_day = 10, admin_key = "BAD\n" }, "credits.admin_key" },
+		{ { cycle_day = 10, extra = true }, "credits.extra" },
+	}
+	for index, case in cases do
+		local parsed = parse({ accounts = { account({ config_dir = "~/claude-work", plan = "max-5x", credits = case[1] }) } })
+		t.eq(parsed.entries, {
+			{
+				kind = "account",
+				id = "main",
+				vendor = "claude",
+				label = "main",
+				plan = "Max (5×)",
+				config_dir = HOME .. "/claude-work",
+				credits_issue = { field = case[2], reason = "invalid-config" },
+			},
+		}, "case " .. index .. ": the profile and its limits stay")
+		t.eq(parsed.issues, {}, "case " .. index .. ": reported on the account's spend")
+	end
 end)
 
 t.test("settings: duplicates, placeholders and the account limit", function()

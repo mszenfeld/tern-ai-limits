@@ -63,7 +63,7 @@ do
 end
 
 local function record_history()
-	local invalidated = not engine.settings.failed and history_module.reconcile(history, engine.bindings)
+	local invalidated = not engine.settings.failed and history_module.reconcile(history, engine_module.history_bindings(engine))
 	local recorded = history_module.record(history, engine.payload, deps.now())
 	if (invalidated or recorded) and not pcall(tern.kv.set, "history", history) then
 		tern.log.warn("ai-limits: history not saved")
@@ -188,6 +188,7 @@ local panel_block: BlockDef<Panel> = {
 	view = function(panel, cx)
 		local opts = {
 			refreshing = engine.refreshing,
+			refreshing_limits = engine.refreshing_limits,
 			pane_cols = cx.cols,
 			openrouter = engine.settings.openrouter,
 			history = history,

@@ -1,0 +1,9 @@
+{
+  "transcript_path": "synthetic-transcript",
+  "model": { "display_name": "Synthetic model" },
+  "rate_limits": {
+    "five_hour": { "used_percentage": 0, "resets_at": 1767229200, "extra": "discard me" },
+    "seven_day": { "used_percentage": 12.5, "resets_at": 1767830400 },
+    "seven_day_opus": { "used_percentage": 80, "resets_at": 1767830400 }
+  }
+}

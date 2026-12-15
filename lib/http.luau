@@ -4,6 +4,7 @@
 -- `location` option: curl never follows redirects. HTTPS only, 1 MiB cap.
 
 local types = require("./types")
+local version = require("./version")
 
 type Deps = types.Deps
 type HttpFailure = types.HttpFailure
@@ -13,7 +14,7 @@ export type Header = { name: string, value: string }
 local http = {}
 
 http.ARGV = { "/usr/bin/curl", "-q", "--config", "-" }
-http.USER_AGENT = "tern-ai-limits/0.1.0"
+http.USER_AGENT = "tern-ai-limits/" .. version
 http.MAX_RESPONSE_BYTES = 1024 * 1024
 -- Extra time for curl to start and report its own max-time before the
 -- process timeout kills it.

@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "observed_at": 1767225540,
+  "five_hour": { "used_percentage": 0, "resets_at": 1767229200 },
+  "seven_day": { "used_percentage": 12.5, "resets_at": 1767830400 }
+}

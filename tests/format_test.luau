@@ -136,8 +136,8 @@ t.test("format: every reason has its hint", function()
 		'Store AI_LIMITS_OPENROUTER_KEY: run "AI Limits: Store API key…" in the palette. Use an OpenRouter Management key.'
 	)
 	t.eq(hint("http"), "Request failed (HTTP 403).")
-	t.eq(hint("key-rejected"), "Key rejected (HTTP 403). For OpenRouter use a Management key.")
-	t.eq(hint("invalid-config"), "Invalid account entry (vendor).")
+	t.eq(hint("key-rejected"), "Key rejected (HTTP 403). Store an OpenAI Admin API key; a regular API key can't read costs.")
+	t.eq(f.state_text({ state = "error", reason = "invalid-config", field = "vendor" }, "limits", nil).hint, "Invalid account entry (vendor).")
 	t.eq(hint("too-many-accounts"), "More than 8 accounts; this one is skipped.")
 	t.eq(
 		hint("invalid-header"),
@@ -154,6 +154,47 @@ t.test("format: every reason has its hint", function()
 		"Invalid account entry (unknown field)."
 	)
 	t.eq(f.state_text({ state = "timeout", reason = "keychain-timeout" }, "limits", "codex").hint, format.text.hint.timeout)
+end)
+
+t.test("format: a rejected key names the key its source needs", function()
+	local rejected = { state = "error", reason = "key-rejected", http_status = 401 }
+	local function hint(kind: string, vendor: string?, source: any?): string?
+		return f.state_text(source or rejected, kind, vendor).hint
+	end
+	t.eq(hint("credits", "claude"), "Key rejected (HTTP 401). Store an Anthropic Admin API key; a regular API key can't read costs.")
+	t.eq(hint("credits", "codex"), "Key rejected (HTTP 401). Store an OpenAI Admin API key; a regular API key can't read costs.")
+	t.eq(
+		hint("credits", "claude", { state = "error", reason = "key-rejected" }),
+		"Key rejected. Store an Anthropic Admin API key; a regular API key can't read costs."
+	)
+	t.eq(hint("balance", "openrouter"), "Key rejected (HTTP 401). Use an OpenRouter Management key.")
+	t.eq(hint("limits", "claude"), "Key rejected (HTTP 401).", "no key advice where no key is used")
+	for _, vendor in { "claude", "codex" } do
+		t.falsy(string.find(hint("credits", vendor) or "", "OpenRouter", 1, true), vendor .. ": no OpenRouter advice")
+	end
+end)
+
+t.test("format: unusable spend settings say what to fix, and nothing is read", function()
+	local invalid = { state = "error", reason = "invalid-config", field = "credits.cycle_day", provider = "anthropic" }
+	t.eq(f.state_text(invalid, "credits", "claude"), {
+		label = "error",
+		level = "bad",
+		hint = 'Invalid spend setting (credits.cycle_day). Fix it with "AI Limits: Edit settings".',
+	})
+	local conflict = { state = "error", reason = "key-conflict", field = "credits.admin_key", provider = "openai" }
+	t.eq(
+		f.state_text(conflict, "credits", "codex").hint,
+		"AI Limits doesn't read this Admin key: another provider's key may be in the same Keychain item. Give each "
+			.. "provider its own key name and Keychain item; in keys, providers can share a service only with different accounts."
+	)
+	t.eq(
+		f.issue_hint({ field = "openrouter", reason = "key-conflict" }),
+		"AI Limits doesn't read the OpenRouter key: another provider's key may be in the same Keychain item. Give each "
+			.. "provider its own key name and Keychain item; in keys, providers can share a service only with different accounts."
+	)
+	for _, credits in { invalid, conflict } do
+		t.eq(f.source_description({ vendor = "claude", limits = {}, credits = credits }, "credits"), "Plugin settings (config.json)")
+	end
 end)
 
 t.test("format: Claude setup and Codex process failures give different recovery hints", function()

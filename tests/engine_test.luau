@@ -6,6 +6,7 @@ local fixture = require("./support/fixture")
 local json = require("./support/json")
 local util = require("../lib/util")
 local due = require("../lib/due")
+local history = require("../lib/history")
 local settings_mod = require("../lib/settings")
 local engine_mod = require("../lib/engine")
 
@@ -358,11 +359,13 @@ t.test("engine: a different profile under the same id never sees or carries the 
 		fake.write_config(deps, config)
 		local restarted = Engine.new(deps, store)
 		t.eq(restarted.payload.accounts[1].label, "Renamed")
-		t.eq(restarted.payload.accounts[1].limits.windows, engine.payload.accounts[1].limits.windows)
+		local previous = engine.payload.accounts[1].limits.windows
+		t.eq(restarted.payload.accounts[1].limits.windows, if vendor == "claude" then {} else previous)
 		local reads, spawns = #deps.calls.read, #deps.calls.spawn
 		restarted:refresh("due")
-		t.eq(#deps.calls.read, reads + 1, "only config.json is reread")
-		t.eq(#deps.calls.spawn, spawns, "the same profile is not fetched again after a rename")
+		t.eq(#deps.calls.read, reads + (if vendor == "claude" then 2 else 1))
+		t.eq(restarted.payload.accounts[1].limits.windows, previous, "only a verified Claude login restores the reading")
+		t.eq(#deps.calls.spawn, spawns, "a rename starts no interactive CLI")
 
 		account[field] = new
 		fake.write_config(deps, config)
@@ -381,6 +384,98 @@ t.test("engine: a different profile under the same id never sees or carries the 
 		t.eq(engine.payload.updated_at, nil)
 		fake.check(deps)
 	end
+end)
+
+t.test("engine: a changed Claude login in the same directory invalidates readings and history across restart", function()
+	local raw = { accounts = { { id = "main", vendor = "claude" } }, openrouter = false }
+	local deps, store = setup(raw, { files = { [CLAUDE_FILE] = fixture.claude_snapshot(NOW, 89) } })
+	local function sign_in(email: string, org: string)
+		deps.claude_auth[HOME .. "/.claude"] = { stdout = encoded({
+			loggedIn = true, authMethod = "claude.ai", email = email, orgId = org,
+		}) }
+	end
+	sign_in("same@example.invalid", "old-private-org")
+	local engine = Engine.new(deps, store)
+	local h = history.empty()
+	engine:on_change(function()
+		history.reconcile(h, engine_mod.history_bindings(engine))
+		history.record(h, engine.payload, deps.now())
+	end)
+	engine:refresh("due")
+	t.truthy(h.tracks.main, "the first login has history")
+	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 11)
+	t.falsy(string.find(store.text, "same@example.invalid", 1, true))
+	t.falsy(string.find(store.text, "old-private-org", 1, true))
+	t.falsy(string.find(encoded(engine.payload), "claude_login", 1, true))
+
+	fake.set_now(deps, NOW + 5)
+	sign_in("same@example.invalid", "new-private-org")
+	local restarted = Engine.new(deps, store)
+	restarted:on_change(function()
+		history.reconcile(h, engine_mod.history_bindings(restarted))
+		history.record(h, restarted.payload, deps.now())
+	end)
+	t.eq(restarted.payload.accounts[1].limits.windows, {}, "neither login has been verified since restart")
+	restarted:refresh("due")
+	t.eq(restarted.payload.accounts[1].limits.reason, "claude-login-changed")
+	t.eq(restarted.payload.accounts[1].limits.windows, {})
+	t.eq(h.tracks.main, nil, "the old organization's history is not reused")
+	fake.set_now(deps, NOW + 40)
+	restarted:refresh("force")
+	t.eq(restarted.payload.accounts[1].limits.windows, {}, "polling the same file cannot revive the old snapshot")
+	fake.set_now(deps, NOW + 72)
+	deps.files[CLAUDE_FILE] = fixture.claude_snapshot(NOW + 72, 30)
+	restarted:refresh("force")
+	t.eq(restarted.payload.accounts[1].limits.windows[1].remaining_pct, 70)
+	t.truthy(h.tracks.main, "the new organization can start its own history")
+	fake.check(deps)
+end)
+
+t.test("engine: opening with a fresh Claude snapshot rechecks logout without probing /usage", function()
+	local deps, store = setup({ accounts = { { id = "main", vendor = "claude" } }, openrouter = false },
+		{ files = { [CLAUDE_FILE] = fixture.claude_snapshot(NOW, 89) } })
+	local engine = Engine.new(deps, store)
+	engine:refresh("due")
+	fake.set_now(deps, NOW + 1)
+	local profile = HOME .. "/.claude"
+	deps.claude_auth[profile] = fake.HANG
+	engine:refresh("panel")
+	t.eq(engine.payload.accounts[1].limits.windows, {}, "hide the reading while checking the login")
+	fake.release(deps, 1, { status = 1, stdout = '{"loggedIn":false,"authMethod":"none"}' })
+	t.eq(engine.payload.accounts[1].limits.state, "not-logged-in")
+	t.eq(engine.payload.accounts[1].limits.windows, {})
+	t.eq(#deps.calls.spawn, 0)
+	fake.check(deps)
+end)
+
+t.test("engine: invalid API spend settings leave working subscription limits and history intact", function()
+	local sc, engine, deps = scenario_engine()
+	local h = history.empty()
+	engine:on_change(function()
+		history.reconcile(h, engine_mod.history_bindings(engine))
+		history.record(h, engine.payload, deps.now())
+	end)
+	engine:refresh("force")
+	fake.set_now(deps, NOW + 10800)
+	deps.files[CLAUDE_FILE] = fixture.claude_snapshot(NOW + 10800, 93)
+	engine:refresh("due")
+	local limits = engine.payload.accounts[1].limits
+	local track = h.tracks.claude
+	t.eq(#track.points, 2)
+	t.eq(engine.payload.accounts[1].credits.spent_usd, 58)
+
+	sc.raw.accounts[1].credits.cycle_day = 32
+	fake.write_config(deps, sc.raw)
+	fake.set_now(deps, NOW + 10801)
+	local calls = #deps.calls.run
+	engine:refresh("due")
+	local account = engine.payload.accounts[1]
+	t.eq(account.limits, limits)
+	t.eq(h.tracks.claude, track)
+	t.eq(account.credits.spent_usd, nil)
+	t.eq(account.credits.state, "error")
+	t.eq(#deps.calls.run, calls, "invalid spend does not read a key")
+	fake.check(deps)
 end)
 
 t.test("engine: a Keychain remap invalidates costs and the balance without rereading usage", function()
@@ -425,7 +520,10 @@ t.test("engine: rereading a Claude snapshot does not move its observation time",
 	t.eq(engine.payload.updated_at, iso(NOW + 25))
 	t.eq(engine.payload.accounts[1].limits.attempted_at, iso(NOW + 60))
 	t.eq(engine.payload.accounts[1].limits.fetched_at, iso(NOW + 25))
-	t.eq(Engine.new(deps, store).payload.updated_at, iso(NOW + 25))
+	local restarted = Engine.new(deps, store)
+	t.eq(restarted.payload.updated_at, nil, "the cached login has not been checked in this host")
+	restarted:refresh("due")
+	t.eq(restarted.payload.updated_at, iso(NOW + 25), "verification restores the original observation time")
 end)
 
 t.test("engine: synchronous sources finish inside refresh() with no timer left", function()
@@ -455,6 +553,32 @@ t.test("engine: a refresh during a refresh is ignored", function()
 	t.truthy(deps.calls.spawn[1].stopped)
 end)
 
+t.test("engine: the active limits list is scoped to the account being read and clears on completion", function()
+	local _, engine, deps = scenario_engine()
+	deps.codex[fixture.CODEX_HOME] = fake.HANG
+	engine:refresh("usage", "codex")
+	t.truthy(engine.refreshing)
+	t.eq(engine.refreshing_limits, { codex = true })
+	fake.release(deps, 1, fixture.codex_limits())
+	t.falsy(engine.refreshing)
+	t.eq(engine.refreshing_limits, nil)
+	t.eq(engine.payload.accounts[5].limits.state, "ok")
+end)
+
+t.test("engine: a refresh of API costs alone does not mark any limits as being read", function()
+	local sc, engine, deps = scenario_engine()
+	sc.raw.intervals = { windows = 300, costs = 60, balance = 300 }
+	fake.write_config(deps, sc.raw)
+	engine:refresh("force")
+	fake.set_now(deps, NOW + 60)
+	fake.route(deps, fixture.ANTHROPIC_COST_URL, sc.keys.AI_LIMITS_ANTHROPIC_ADMIN_KEY, fake.HANG)
+	engine:refresh("due")
+	t.truthy(engine.refreshing)
+	t.eq(engine.refreshing_limits, nil)
+	fake.fire_timers(deps)
+	t.falsy(engine.refreshing)
+end)
+
 t.test("engine: a result after the deadline is discarded and late callbacks change nothing", function()
 	local _, engine, deps = scenario_engine()
 	deps.codex[fixture.CODEX_HOME] = fake.HANG
@@ -465,6 +589,7 @@ t.test("engine: a result after the deadline is discarded and late callbacks chan
 	fake.release(deps, 1, fixture.codex_limits())
 	fake.fire_timers(deps)
 	t.falsy(engine.refreshing)
+	t.eq(engine.refreshing_limits, nil, "timed-out work must not keep the animation running")
 	t.eq(engine.cache.sources["claude:limits"].state, "no-session")
 	t.eq(engine.cache.sources["codex:limits"].state, "timeout")
 	t.eq(engine.cache.sources["claude:credits"].state, "ok")

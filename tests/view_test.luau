@@ -586,12 +586,14 @@ t.test("view: loading, empty and settings states", function()
 	local payload = golden()
 	payload.updated_at, payload.attempted_at = nil, nil
 	local loading = render(payload, "overview", true)
-	local shimmer = find_key(loading.main, "view")
-	t.eq(shimmer.k, "shimmer")
-	t.eq(shimmer.p.text, "Reading AI limits…")
-	t.truthy(contains(loading.main, "Refreshing"), "busy badge")
+	local indicator = find_key(loading.main, "view")
+	t.eq(indicator.k, "spinner")
+	t.eq(indicator.p.style, "dots")
+	t.truthy(contains(indicator, "Reading AI limits…"))
+	t.eq(find_key(loading.main, "refresh").p.text, "Refreshing…")
 	t.eq(find_key(loading.main, "refresh").p.busy, true)
-	t.eq(find_key(render(payload, "details", true).main, "view").k, "shimmer")
+	t.eq(find_key(render(payload, "details", true).main, "view").k, "spinner")
+	t.eq(find_key(render(payload, "overview").main, "refresh").p.text, "Refresh")
 
 	payload.accounts, payload.balances = { payload.accounts[2] }, {}
 	payload.attempted_at = payload.generated_at
@@ -964,6 +966,50 @@ t.test("freshness: a new Claude snapshot can report zero left after an old readi
 	t.eq(find_key(gauge, "bar").p.value, 0)
 end)
 
+t.test("view: only a limits refresh animates a missing window, keeping the other window live", function()
+	for _, case in {
+		{ reading = false, expired = false },
+		{ reading = false, expired = true },
+		{ reading = true, expired = false },
+		{ reading = true, expired = true },
+	} do
+		local payload = with_scoped_week()
+		local now = fmt(payload).now
+		payload.accounts[1].limits.windows[1].reset_at = util.iso_utc(now + (if case.expired then 0 else 600))
+		for _, preview in { false, true } do
+			local out = view.render(payload, { tab = "overview", card = "claude", preview = preview }, fmt(payload), {
+				refreshing = true, -- A different account or its API spend can also be refreshing.
+				refreshing_limits = if case.reading then { claude = true } else { codex = true },
+			})
+			local card = find_key(out.main, "claude")
+			local indicator = find_key(card, "reading")
+			t.eq(find_key(card, "w1") ~= nil, not case.expired, "an expired Claude window is never shown as current")
+			t.eq(find_key(find_key(card, "w2"), "bar").p.value, 0.99, "the current window stays visible")
+			t.eq(indicator ~= nil, case.expired and case.reading)
+			if indicator ~= nil then
+				t.eq(indicator.k, "spinner")
+				t.eq(indicator.p.style, "dots")
+				t.truthy(contains(indicator, "Reading usage limits…"))
+			end
+		end
+	end
+end)
+
+t.test("view: a card whose limits all reset animates while reading and stops afterward", function()
+	local payload = golden()
+	payload.accounts[1].limits.windows[1].reset_at = payload.generated_at
+	local state = { tab = "overview" }
+	local refreshing = view.render(payload, state, fmt(payload), { refreshing = true, refreshing_limits = { claude = true } })
+	local busy_card = find_key(refreshing.main, "claude")
+	t.eq(find_key(busy_card, "reading").k, "spinner")
+	t.falsy(contains(busy_card, "Waiting for a fresh usage reading"))
+	local idle = view.render(payload, state, fmt(payload), { refreshing = false })
+	local idle_card = find_key(idle.main, "claude")
+	t.eq(find_key(idle_card, "reading"), nil)
+	t.truthy(contains(idle_card, "Waiting for a fresh usage reading"))
+	t.eq(find_key(idle.main, "refresh").p.busy, false)
+end)
+
 t.test("freshness: a reset at render time leaves the remaining live window usable", function()
 	local payload = with_scoped_week()
 	local limits = payload.accounts[1].limits
@@ -1173,7 +1219,7 @@ t.test("view: failed API spend reads say so, keep the link and have no meter", f
 	t.falsy(contains(rejected, "$"), "no amount before a reading")
 	t.eq(find_key(rejected, "spend-status"), nil, "the value already names the state")
 	t.eq(find_key(rejected, "spend-hint").p.spans, {
-		{ t = "Key rejected (HTTP 401). For OpenRouter use a Management key.", s = "muted" },
+		{ t = "Key rejected (HTTP 401). Store an Anthropic Admin API key; a regular API key can't read costs.", s = "muted" },
 	})
 	t.eq(find_key(rejected, "bar"), nil)
 	t.eq(hrefs(rejected), { CLAUDE_BILLING })
@@ -1192,6 +1238,48 @@ t.test("view: failed API spend reads say so, keep the link and have no meter", f
 		text = "Last reading: $58.00 · organization total Oct 10 – Nov 2 · cycle ended · timed out",
 		tone = "muted",
 	})
+end)
+
+t.test("view: unusable spend settings keep the account's limits and say what to fix", function()
+	local payload = golden()
+	local f = fmt(payload)
+	local old_card = find_key(render(payload, "overview").main, "claude")
+	local old_widget = widgets.view(payload, "claude", f)
+	t.truthy(find_key(old_card, "w1"), "the card has a limits gauge to keep")
+	local hints = {
+		["invalid-config"] = 'Invalid spend setting (credits.cycle_day). Fix it with "AI Limits: Edit settings".',
+		["key-conflict"] = format.text.hint.key_conflict("this Admin key"),
+	}
+	for reason, hint in hints do
+		payload.accounts[1].credits = {
+			state = "error",
+			reason = reason,
+			field = if reason == "key-conflict" then "credits.admin_key" else "credits.cycle_day",
+			provider = "anthropic",
+		}
+		local card = find_key(render(payload, "overview").main, "claude")
+		local api = find_key(card, "api")
+		t.eq(find_key(api, "value").p.spans, { { t = "error", s = "error" } }, reason)
+		t.eq(find_key(api, "spend-hint").p.spans, { { t = hint, s = "muted" } }, reason)
+		t.falsy(contains(api, "$") or contains(api, "organization total"), reason .. ": no reading, no cycle")
+		t.eq(hrefs(api), { CLAUDE_BILLING }, reason)
+		t.eq(card.p.icon, old_card.p.icon, reason .. ": still a valid account")
+		t.eq(find_key(card, "w1"), find_key(old_card, "w1"), reason .. ": the limits are unchanged")
+
+		local widget = widgets.view(payload, "claude", f)
+		t.eq(widget.card[3], { label = "API spend", text = "error", tone = "error" }, reason)
+		widget.card[3], old_widget.card[3] = nil, nil
+		t.eq(widget, old_widget, reason .. ": the widget keeps the limits")
+
+		local detail = find_key(details(payload, "claude:credits").main, "detail")
+		t.eq(find_key(detail, "status").p, { key = "status", text = "error", tone = "error" }, reason)
+		t.eq(find_key(detail, "facts").p.items[1], { "Reads", "Plugin settings (config.json)" }, reason)
+		t.eq(#find_key(detail, "facts").p.items, 2, reason .. ": no read or retry times")
+		t.eq(hrefs(detail), { CLAUDE_BILLING }, reason)
+		t.eq(find_key(detail, "edit").p.actions, { click = "settings" }, reason)
+		t.eq(find_key(detail, "hint").p.spans, { { t = hint, s = "warning" } }, reason)
+		t.falsy(contains(detail, "AI_LIMITS_") or contains(detail, "$"), reason .. ": no key name, no amount")
+	end
 end)
 
 t.test("view: the API block stays apart from Codex subscription credits", function()

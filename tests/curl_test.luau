@@ -7,6 +7,7 @@ local process = require("@lune/process")
 local serde = require("@lune/serde")
 local t = require("./support/t")
 local http = require("../lib/http")
+local version = require("../lib/version")
 
 local function start_server(handler: (any) -> any): any
 	local base = 41000 + (os.time() % 9000)
@@ -61,7 +62,7 @@ t.test("curl: a 302 is not followed and quoted header values arrive intact", fun
 		t.eq(#seen, 1, "requests seen by the server")
 		t.eq(seen[1].path, "/redirect")
 		t.eq(seen[1].headers["x-api-key"], 'synthetic-"key\\')
-		t.eq(seen[1].headers["user-agent"], "tern-ai-limits/0.1.0")
+		t.eq(seen[1].headers["user-agent"], "tern-ai-limits/" .. version)
 	end)
 	server:stop()
 	if not ok then

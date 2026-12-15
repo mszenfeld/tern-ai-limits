@@ -87,7 +87,7 @@ t.test("http: curl config for an Anthropic cost request", function()
 		"show-error",
 		'max-time = "2.500"',
 		'max-filesize = "1048576"',
-		'user-agent = "tern-ai-limits/0.1.0"',
+		'user-agent = "tern-ai-limits/' .. require("../lib/version") .. '"',
 		'header = "x-api-key: admin-ant-test"',
 		'write-out = "\\n%{http_code}"',
 	} do

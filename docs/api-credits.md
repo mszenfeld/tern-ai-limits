@@ -23,10 +23,16 @@ Set `cycle_day` to a day of the month (1–31). The cycle starts at midnight UTC
 if the month is shorter, it starts on that month's last day. You no longer
 need `grant_usd`. Older configurations still work, and you can remove it.
 
-[Store the provider's Admin API key](#store-api-keys). Use the default name
-below or set `credits.admin_key` to a different Keychain key name. A custom
-name must be 2–64 characters, start with an uppercase letter, and contain
-only uppercase letters, digits and `_`.
+[Store the provider's Admin API key](#store-api-keys). A regular API key
+can't read costs; if the provider rejects the key, the card says so. Use the
+default name below or set `credits.admin_key` to a different Keychain key
+name. A custom name must be 2–64 characters, start with an uppercase letter,
+and contain only uppercase letters, digits and `_`. Each provider needs a key
+of its own; see [Keep each provider's key apart](#keep-each-providers-key-apart).
+
+A mistake in `credits` stops only the spend report. The card shows an error,
+**Details** names the field, and the account's subscription limits keep
+updating.
 
 The card and widget show the costs the provider has reported for the API
 organization that owns the key, since the cycle began. Costs can arrive
@@ -95,6 +101,27 @@ need to pick one of several items under the same service.
 includes a missing item mapped to `AI_LIMITS_OPENROUTER_KEY`, even if you
 haven't set `openrouter`. If the mapping itself is invalid, AI Limits reports
 it and looks under `tern-ai-limits` instead.
+
+### Keep each provider's key apart
+
+AI Limits never sends a key to more than one provider, so each provider needs
+its own key name and Keychain item:
+
+- The default names belong to their providers: `AI_LIMITS_ANTHROPIC_ADMIN_KEY`
+  to Anthropic, `AI_LIMITS_OPENAI_ADMIN_KEY` to OpenAI and
+  `AI_LIMITS_OPENROUTER_KEY` to OpenRouter. So do their items under
+  `tern-ai-limits` and any item you map them to.
+- Two providers can't use the same key name, or two names that lead to the
+  same item.
+- A `keys` entry without `account` stands for any item of its service.
+  Providers can share a service only when each entry sets a different
+  `account`, so don't map a key to `tern-ai-limits` without one.
+
+Names that differ only in case count as the same. Accounts of the same
+provider can share a key. If two providers might get the same item, AI Limits
+reads none of the keys involved, before any request. Each affected account's
+spend shows the conflict. The OpenRouter balance turns off, with an entry
+under **Details**, until you fix the settings.
 
 ### Keychain prompts
 

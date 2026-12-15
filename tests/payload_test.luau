@@ -214,16 +214,34 @@ end)
 
 t.test("payload: invalid-only accounts and no sources", function()
 	local settings = parse({
-		accounts = { { id = "bad", vendor = "codex", credits = { cycle_day = 0 } } },
+		accounts = { { id = "bad", vendor = "codex", codex_home = "relative" } },
 		openrouter = false,
 	})
 	local out = build(settings, empty_cache())
 	t.eq(out.accounts[1].vendor, "codex")
 	t.eq(out.accounts[1].limits.reason, "invalid-config")
-	t.eq(out.accounts[1].limits.field, "credits.cycle_day")
+	t.eq(out.accounts[1].limits.field, "codex_home")
 	t.eq(out.summary.accounts, 0)
 	t.eq(out.summary.providers, 0)
 	t.falsy(out.due)
+end)
+
+t.test("payload: unusable spend settings show their error, never a cached reading", function()
+	local _, cache = refreshed()
+	local raw = fixture.scenario().raw
+	raw.accounts[1].credits = { cycle_day = 0 }
+	raw.accounts[5].credits = { cycle_day = 28, admin_key = "AI_LIMITS_ANTHROPIC_ADMIN_KEY" }
+	local out = build(parse(raw), cache)
+	local before = build(parse(fixture.scenario().raw), cache)
+	t.eq(cache.sources["claude:credits"].spent_usd, 58, "a reading from the earlier settings is still cached")
+	t.eq(out.accounts[1].credits, { state = "error", reason = "invalid-config", field = "credits.cycle_day", provider = "anthropic" })
+	t.eq(out.accounts[5].credits, { state = "error", reason = "key-conflict", field = "credits.admin_key", provider = "openai" })
+	t.eq(out.accounts[2].credits, before.accounts[2].credits, "other accounts keep their spend")
+	for _, index in { 1, 5 } do
+		t.eq(out.accounts[index].limits, before.accounts[index].limits, "the limits are untouched")
+	end
+	t.eq(out.summary, before.summary, "both accounts still count, and their windows too")
+	t.eq(out.config_issues, before.config_issues, "reported on the accounts' spend")
 end)
 
 t.test("payload: extra issues follow the settings issues", function()
@@ -235,7 +253,7 @@ t.test("payload: extra issues follow the settings issues", function()
 	})
 	t.eq(out.kind, "ai-limits/status")
 	t.eq(out.schema, 1)
-	t.eq(out.version, "0.1.0")
+	t.eq(out.version, require("../lib/version"))
 	t.eq(out.generated_at, "2026-11-02T13:49:00Z")
 end)
 

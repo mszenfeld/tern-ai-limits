@@ -266,7 +266,9 @@ function fake.deps(opts: any?): any
 		local answer = deps.answers[key]
 		if key == "claude\0auth\0status" or key == "env\0-u\0CLAUDE_CONFIG_DIR\0claude\0auth\0status" then
 			local directory = if run_opts.env ~= nil then run_opts.env.CLAUDE_CONFIG_DIR else deps.home .. "/.claude"
-			answer = deps.claude_auth[directory] or { status = 1 }
+			answer = deps.claude_auth[directory] or (if o.claude_auth == nil
+				then { status = 0, stdout = '{"loggedIn":true,"authMethod":"claude.ai"}' }
+				else { status = 1, stdout = '{"loggedIn":false,"authMethod":"none"}' })
 		end
 		if answer == nil then
 			table.insert(deps.calls.unexpected, "run " .. table.concat(argv, " "))
