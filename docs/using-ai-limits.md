@@ -41,7 +41,7 @@ source shows a hint. The tab's count shows how many sources need attention.
 | --- | --- |
 | `r` | Refresh all accounts and enabled sources. |
 | Tab / ⇧Tab or `[` / `]` | Switch between Overview and Details. |
-| ← ↑ / → ↓ | Move between account cards in Overview. |
+| ← ↑ → ↓ | Move to the card in that direction in Overview. If there's no card there, the selection stays put. |
 | Enter | Open the selected card at full width. Use the arrows to switch cards or Esc to return to Overview. |
 | `p` | Toggle all Reset details in Overview. |
 | ↑ / ↓ | Choose a source in Details. |

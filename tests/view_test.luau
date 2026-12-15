@@ -618,18 +618,47 @@ t.test("view: card navigation follows reading order when IDs collide", function(
 	payload.balances = {}
 	local opts = { refreshing = false }
 	local f = fmt(payload)
-	local first = view_module.card_target(payload, nil, nil, -1)
+	local first = view_module.card_target(payload, nil, nil, "up")
 	t.eq(first, "claude_account")
-	local next_card = view_module.card_target(payload, nil, first, 1)
+	local next_card = view_module.card_target(payload, nil, first, "down")
 	local out = view.render(payload, { tab = "overview", card = next_card }, f, opts)
 	t.eq(find_key(out.main, "claude_account").p.selected, nil)
 	t.eq(find_key(out.main, "claude_account_2").p.selected, true)
 	t.eq(id_of(out.main, "claude_account_2"), view_module.card_node_id("claude_account_2"))
-	local balance = view_module.card_target(payload, nil, next_card, 1)
+	local balance = view_module.card_target(payload, nil, next_card, "down")
 	t.eq(balance, "openrouter", "the unconfigured balance is reachable")
-	t.eq(view_module.card_target(payload, nil, balance, 1), balance)
-	t.eq(view_module.card_target(payload, false, next_card, 1), next_card, "hidden balance is skipped")
-	t.eq(view_module.card_target({ accounts = {} }, nil, nil, 0), nil)
+	t.eq(view_module.card_target(payload, nil, balance, "down"), balance)
+	t.eq(view_module.card_target(payload, false, next_card, "down"), next_card, "hidden balance is skipped")
+	t.eq(view_module.card_target({ accounts = {} }, nil, nil), nil)
+end)
+
+t.test("view: arrows follow the grid across a resize and stay inside partial rows", function()
+	local payload = golden()
+	payload.accounts = { payload.accounts[1], payload.accounts[2], payload.accounts[3] }
+	payload.balances = {}
+	local function move(from: string?, direction: string, width: number?): string?
+		return view_module.card_target(payload, false, from, direction, width)
+	end
+
+	local wide = view.render(payload, { tab = "overview" }, fmt(payload), { refreshing = false, pane_cols = 88, openrouter = false })
+	t.eq(find_key(wide.main, "view").p.role, "ai-limits.cards-wide")
+	t.eq(move(nil, "down", 88), "claude-ent", "down from top left goes to the next row")
+	t.eq(move("claude-ent", "up", 88), "claude")
+	t.eq(move("claude", "right", 88), "claude-work")
+	t.eq(move("claude-work", "left", 88), "claude")
+	t.eq(move("claude-work", "down", 88), "claude-work", "no lower-right card")
+	t.eq(move("claude-work", "right", 88), "claude-work", "no wrap to the next row")
+	t.eq(move("claude-ent", "left", 88), "claude-ent", "no wrap to the previous row")
+
+	local narrow = view.render(payload, { tab = "overview" }, fmt(payload), { refreshing = false, pane_cols = 87, openrouter = false })
+	t.eq(find_key(narrow.main, "view").p.role, "ai-limits.cards")
+	t.eq(move(nil, "down", 87), "claude-work", "down follows the single column")
+	t.eq(move("claude-work", "up", 87), "claude")
+	t.eq(move("claude-work", "right", 87), "claude-work")
+	t.eq(move("claude-ent", "down", 87), "claude-ent")
+
+	t.eq(move("claude", "down", nil), "claude-work", "preview keeps reading order")
+	t.eq(move("claude-work", "left", nil), "claude")
 end)
 
 t.test("view: preview shows only the selected account or balance with its chart", function()

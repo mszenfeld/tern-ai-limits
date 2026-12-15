@@ -27,9 +27,11 @@ export type PanelState = {
 
 -- What a render needs besides the payload: whether a refresh runs, the
 -- `openrouter` setting (nil: read the balance once a key is stored), the
--- readings the trend charts draw and the intervals Details counts down.
+-- readings the trend charts draw, the intervals Details counts down, and
+-- the pane's width in terminal cells for Overview.
 export type RenderOpts = {
 	refreshing: boolean,
+	pane_cols: number?,
 	openrouter: boolean?,
 	history: history.History?,
 	intervals: types.Intervals?,
@@ -65,6 +67,8 @@ local DETAILS_LEGEND: { { string } } =
 local PAGE_ROLE = "ai-limits.page"
 local STATS_ROLE = "ai-limits.stats"
 local CARDS_ROLE = "ai-limits.cards"
+local WIDE_CARDS_ROLE = CARDS_ROLE .. "-wide"
+local MIN_WIDE_COLS = 88
 local PREVIEW_ROLE = "ai-limits.preview"
 local DETAILS_ROLE = "ai-limits.details"
 local GAUGE_ROLE = "ai-limits.gauge"
@@ -286,13 +290,32 @@ function M.card_node_id(key: string): string
 	return VIEW_ID .. "." .. key
 end
 
--- Zero resolves the current card; either direction stops at the end of the grid.
-function M.card_target(payload: Payload, openrouter: boolean?, wanted: string?, step: number): string?
+-- The renderer and keyboard navigation select the same layout from pane size.
+local function card_columns(pane_cols: number?): number
+	return if pane_cols ~= nil and pane_cols >= MIN_WIDE_COLS then 2 else 1
+end
+
+-- No direction resolves the current card. A preview has no grid width, so
+-- all arrows move in reading order there.
+function M.card_target(payload: Payload, openrouter: boolean?, wanted: string?, direction: string?, pane_cols: number?): string?
 	local cards = cards_of(list(payload.accounts), balances_of(payload, openrouter))
 	if #cards == 0 then
 		return nil
 	end
-	return cards[math.clamp(card_index(cards, wanted) + step, 1, #cards)].key
+	local index = card_index(cards, wanted)
+	local columns = card_columns(pane_cols)
+	local column = (index - 1) % columns
+	local target = index
+	if direction == "up" then
+		target -= columns
+	elseif direction == "down" then
+		target += columns
+	elseif direction == "left" and (pane_cols == nil or column > 0) then
+		target -= 1
+	elseif direction == "right" and (pane_cols == nil or column < columns - 1) then
+		target += 1
+	end
+	return (cards[target] or cards[index]).key
 end
 
 -- The row ids of the Details tab in order, and the one it selects for
@@ -903,13 +926,14 @@ function M.new(ui: UI): View
 			else account_card(card.record, card.key, f, h, show_reset_details)
 	end
 
-	local function grid(cards: { Card }, selected: number, f: F, h: history.History?, show_reset_details: boolean): Node
+	local function grid(cards: { Card }, selected: number, f: F, opts: RenderOpts, show_reset_details: boolean): Node
 		local nodes: { Node } = {}
 		for i, card in cards do
-			local node = render_card(card, f, h, show_reset_details)
+			local node = render_card(card, f, opts.history, show_reset_details)
 			nodes[i] = if i == selected then with(node, { selected = true }) else node
 		end
-		return ui.node("col", { key = "view", role = CARDS_ROLE }, nodes)
+		local role = if #cards > 1 and card_columns(opts.pane_cols) == 2 then WIDE_CARDS_ROLE else CARDS_ROLE
+		return ui.node("col", { key = "view", role = role }, nodes)
 	end
 
 	local function empty_overview(payload: Payload): Node
@@ -1142,7 +1166,7 @@ function M.new(ui: UI): View
 		elseif state.tab == "details" then
 			table.insert(page, details(listed, state, f, opts.intervals))
 		elseif cards ~= nil and #cards > 0 then
-			table.insert(page, grid(cards, card_index(cards, state.card), f, opts.history, show_reset_details))
+			table.insert(page, grid(cards, card_index(cards, state.card), f, opts, show_reset_details))
 			entries = CARD_LEGEND
 		else
 			table.insert(page, empty_overview(payload))

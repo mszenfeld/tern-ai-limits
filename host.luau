@@ -89,7 +89,7 @@ local function render_panels()
 	for pane, panel in panels do
 		if not ok or live[pane] then
 			if panel.preview then
-				panel.preview = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card, 0) == panel.card
+				panel.preview = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card) == panel.card
 			end
 			panel.cx:render()
 		else
@@ -185,9 +185,10 @@ local panel_block: BlockDef<Panel> = {
 	title = function(_panel)
 		return format.text.title
 	end,
-	view = function(panel, _cx)
+	view = function(panel, cx)
 		local opts = {
 			refreshing = engine.refreshing,
+			pane_cols = cx.cols,
 			openrouter = engine.settings.openrouter,
 			history = history,
 			intervals = engine.settings.intervals,
@@ -220,15 +221,17 @@ local panel_block: BlockDef<Panel> = {
 				panel.show_reset_details = not panel.show_reset_details
 				return true
 			end
-			local step = if key.name == "left" or key.name == "up" then -1
-				elseif key.name == "right" or key.name == "down" then 1
-				elseif key.name == "enter" and not panel.preview then 0
-				else nil
-			if step ~= nil and (engine.payload.attempted_at ~= nil or not engine.refreshing) then
-				local target = view_module.card_target(engine.payload, engine.settings.openrouter, panel.card, step)
-				if target ~= nil and (target ~= panel.card or step == 0) then
+			local name = key.name
+			local preview = name == "enter" and not panel.preview
+			local arrow = name == "left" or name == "right" or name == "up" or name == "down"
+			if (arrow or preview) and (engine.payload.attempted_at ~= nil or not engine.refreshing) then
+				local target = view_module.card_target(
+					engine.payload, engine.settings.openrouter, panel.card, if arrow then name else nil,
+					if panel.preview then nil else cx.cols
+				)
+				if target ~= nil and (target ~= panel.card or preview) then
 					panel.card = target
-					if step == 0 then
+					if preview then
 						panel.preview = true
 					end
 					reveal_card(panel, cx)

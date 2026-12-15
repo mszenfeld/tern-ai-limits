@@ -8,7 +8,7 @@
 }
 
 /* Keep the popup the same size when a card from a taller Overview opens. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall'])) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall'])) {
 	--ai-limits-glimpse-height: 1000px;
 }
 
@@ -17,7 +17,7 @@
 }
 
 /* The two plot rows share the extra viewport height. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] > .sf-card:nth-child(3)) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card:nth-child(3)) {
 	--ai-limits-page-gap: 4px;
 	--ai-limits-card-inner-gap: 3px;
 	--ai-limits-gauge-gap: 2px;
@@ -26,7 +26,7 @@
 }
 
 /* The dock already shows Esc. Use the extra line for the cards. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview'])) > .tn-gl-foot {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview'])) > .tn-gl-foot {
 	display: none;
 }
 
@@ -42,17 +42,19 @@
 	gap: var(--ai-limits-page-gap, 10px);
 }
 
-/* A track takes at least half the grid after the gutter, so there can never
-   be more than two. If two 340px cards don't fit, each takes a full row. */
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] {
-	--ai-limits-card-gap: 10px;
+/* Match the one- or two-column layout used by keyboard navigation. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] {
 	--sf-inner-gap: var(--ai-limits-card-inner-gap, 8px);
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, max(340px, calc((100% - var(--ai-limits-card-gap)) / 2))), 1fr));
-	gap: var(--ai-limits-card-gap);
+	grid-template-columns: minmax(0, 1fr);
+	gap: 10px;
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] > .sf-card {
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards-wide'] {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card {
 	min-width: 0;
 }
 
@@ -148,7 +150,7 @@
 	gap: var(--ai-limits-gauge-gap, 4px);
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards'] .sf-chart {
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] .sf-chart {
 	--ph: var(--ai-limits-plot-height, 112px);
 }
 
