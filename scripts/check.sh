@@ -20,7 +20,7 @@ missing() {
 }
 
 command -v lune >/dev/null 2>&1 || missing lune "brew install lune"
-[ -x .tools/luau-lsp ] || missing .tools/luau-lsp "see README.md, Development"
+[ -x .tools/luau-lsp ] || missing .tools/luau-lsp "see CONTRIBUTING.md"
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT

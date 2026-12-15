@@ -1,0 +1,145 @@
+# Set up AI Limits
+
+[Back to AI Limits](../README.md)
+
+## Install or update
+
+Follow the [quick start](../README.md#get-started) on the Mac that runs Tern.
+AI Limits needs a Tern version with `tern.process.spawn`; it has been tested
+with Tern 0.9.56. Use `tern plugin list` to check that `ai-limits` is installed.
+
+To update, add `--force` to the install command. If you linked a local
+checkout and want to switch to the installed copy, run
+`tern plugin unlink ai-limits` first.
+
+## Claude Code
+
+Sign in to Claude Code with your subscription and make sure Tern can run
+`claude` from its `PATH`. Press **Refresh** in the panel, or hover over the
+Claude widget and press **Refresh** there to read just that account.
+
+On macOS this opens a short-lived Claude Code session using `/usr/bin/expect`
+and reads the official [`/usage` panel](https://code.claude.com/docs/en/commands#all-commands).
+It doesn't send a prompt to the model. AI Limits shows the shared five-hour
+and weekly windows, with reset times to the minute. It doesn't show
+per-model limits or extra usage from Claude Code.
+
+### Automatic Claude Code updates
+
+Claude Code sends usage data to its [status line](https://code.claude.com/docs/en/statusline#rate-limit-usage)
+after a response. The optional helper needs `jq` and saves a local reading
+for AI Limits. Background polling never opens a Claude Code session.
+
+1. Find the installed helper:
+
+   ```sh
+   printf '%s\n' "$(tern plugin dir)/ai-limits/scripts/claude-statusline.sh"
+   ```
+
+2. Add `statusLine` to the Claude Code profile's `settings.json`. Replace
+   `/absolute/path/to/plugins/ai-limits/scripts/claude-statusline.sh` with the
+   path from step 1. Keep your other settings.
+
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "sh '/absolute/path/to/plugins/ai-limits/scripts/claude-statusline.sh'"
+     }
+   }
+   ```
+
+3. Use Claude Code as usual. The helper writes `ai-limits-status.json` under
+   `CLAUDE_CONFIG_DIR` or `~/.claude`. For a custom profile, point AI Limits'
+   `config_dir` at the same directory.
+
+If you already have a status line, pass its executable and arguments after
+`--`. For example:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "sh '/absolute/path/to/plugins/ai-limits/scripts/claude-statusline.sh' -- bash ~/.claude/statusline.sh"
+  }
+}
+```
+
+Both commands receive the same input, so your existing status line stays
+visible. If the original command uses pipes or redirections, put it in a
+script and pass the script after `--`.
+
+## Codex
+
+Install or update Codex and sign in with ChatGPT. AI Limits starts the
+[Codex App Server](https://learn.chatgpt.com/docs/app-server) briefly to read
+your plan and limits. API-key logins don't report subscription limits.
+
+Use the same `CODEX_HOME` when you sign in to a custom profile and when you
+set its `codex_home` in AI Limits. If Tern can't find the Codex executable on
+its daemon or login `PATH`, set `codex_bin` to your executable's full path.
+
+## Choose which accounts to show
+
+Open **AI Limits: Edit settings** from the palette to edit `config.json`.
+On macOS it lives under
+`~/Library/Application Support/Tern/plugin-data/ai-limits/`.
+
+With no `accounts` field, AI Limits looks for `CLAUDE_CONFIG_DIR` or
+`~/.claude` and `CODEX_HOME` or `~/.codex`. Existing profile directories
+appear as `Default`. Remove the field to restore discovery, or use
+`"accounts": []` to show no subscription accounts. `"accounts": {}` has the
+same effect because Tern decodes empty arrays and objects alike.
+
+To choose accounts yourself, list every login you want to see. This example
+tracks a regular Claude Code login, a separate work profile, and Codex:
+
+```json
+{
+  "accounts": [
+    { "id": "claude", "vendor": "claude", "label": "Personal" },
+    { "id": "claude-work", "vendor": "claude", "label": "Work", "config_dir": "~/.claude-work" },
+    { "id": "codex", "vendor": "codex", "label": "Codex" }
+  ]
+}
+```
+
+| Field | What to set |
+| --- | --- |
+| `id` | A unique name of 1–32 characters. Start with a lowercase letter; use only lowercase letters, digits and `-`. It also identifies the widget. |
+| `vendor` | `claude` or `codex`. |
+| `label` | The name shown in Tern. Defaults to `id`; use 1–40 characters after trimming. |
+| `config_dir` | Claude Code profile directory. Leave unset for a login you start with plain `claude`. |
+| `codex_home` | Codex profile directory. Defaults to `CODEX_HOME` or `~/.codex`. |
+| `codex_bin` | Optional path to the Codex executable. |
+| `plan` | Optional display label override. It doesn't change your limits. |
+| `credits` | Optional [API credit estimate](api-credits.md#estimate-monthly-api-credits). |
+
+Use an absolute path, `~`, or a path starting with `~/` for the profile
+directories. `codex_bin` accepts an absolute path or one starting with `~/`.
+AI Limits tracks up to eight accounts and marks later entries as skipped.
+
+The CLIs supply the plan label. If Claude Code returns `Max` without a
+multiplier, the panel says Max. Check your subscription before setting an
+override: `max-5x` shows Max (5×) and `max-20x` shows Ultra (formerly Max
+20×). For Codex, `prolite`, `pro` and `promax` show Pro 100, Pro 200 and Pro
+500. A missing plan label doesn't prevent usage reads.
+
+## Change polling intervals
+
+`intervals` sets the minimum time between automatic attempts. Set individual
+values in seconds from 60 to 86400. These are the defaults:
+
+```json
+{
+  "intervals": { "windows": 300, "costs": 1800, "balance": 300 }
+}
+```
+
+`windows` is for subscription limits, `costs` for API credit estimates, and
+`balance` for OpenRouter. AI Limits checks which sources are due every minute.
+Claude Code must write a new status line reading to get a new automatic value.
+
+If a setting isn't working, open **Details** in the panel to see the field
+name and a hint. An unreadable, invalid, or oversized `config.json` (more
+than 64 KiB) hides accounts until you fix it. It doesn't erase their readings.
