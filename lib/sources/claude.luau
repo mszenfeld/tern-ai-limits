@@ -21,6 +21,20 @@ function claude.directory(deps: Deps, config_dir: string?): string
 	return if config_dir ~= nil then util.normalize_path(config_dir) else deps.home .. "/.claude"
 end
 
+function claude.auth_status(deps: Deps, config_dir: string?, timeout_ms: number, done: (types.RunResult) -> ())
+	-- An explicit override, even to ~/.claude, changes Claude Code's global
+	-- configuration file. Without one, launch exactly as the default CLI.
+	local timeout = math.min(timeout_ms, AUTH_TIMEOUT_MS)
+	if config_dir == nil then
+		deps.run({ "env", "-u", "CLAUDE_CONFIG_DIR", "claude", "auth", "status" }, { timeout_ms = timeout }, done)
+	else
+		deps.run({ "claude", "auth", "status" }, {
+			timeout_ms = timeout,
+			env = { CLAUDE_CONFIG_DIR = claude.directory(deps, config_dir) },
+		}, done)
+	end
+end
+
 local function epoch_seconds(raw: any): number?
 	local value = util.finite(raw)
 	if value == nil or value < 0 or value ~= math.floor(value) or not util.in_time_range(value) then
@@ -94,10 +108,7 @@ function claude.fetch(
 
 	-- This lookup is optional: don't turn usable limits into an error when the
 	-- CLI or its subscription field is unavailable. Keep only a known label.
-	deps.run({ "claude", "auth", "status" }, {
-		timeout_ms = math.min(timeout_ms, AUTH_TIMEOUT_MS),
-		env = { CLAUDE_CONFIG_DIR = directory },
-	}, function(auth)
+	claude.auth_status(deps, spec.config_dir, timeout_ms, function(auth)
 		if alive ~= nil and not alive() then
 			return
 		end

@@ -30,6 +30,8 @@ export type Deps = {
 	localtime: (t: number) -> { [string]: any }, -- os.date("*t", t)
 	platform: string, -- tern.runtime.os: "macos", "linux", "windows", "ios"
 	home: string,
+	plugin_dir: string,
+	plugin_data: string,
 	getenv: (name: string) -> string?,
 	exists: (path: string) -> boolean,
 	is_dir: (path: string) -> boolean,
@@ -118,6 +120,6 @@ export type Store = {
 -- Plugin status payload (kind "ai-limits/status", schema 1).
 export type Payload = { [string]: any }
 
-export type RefreshMode = "due" | "force"
+export type RefreshMode = "due" | "force" | "usage"
 
 return nil

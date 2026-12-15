@@ -779,6 +779,85 @@ t.test("widgets: Updated follows this account's limits, not the latest attempt o
 	t.eq(work[#work].text, "not read yet", "an attempt alone is not a reading")
 end)
 
+t.test("freshness: Claude five-hour status on the panel, Details and widget", function()
+	for _, reading in { "ok", "error" } do
+		for _, age in { 299, 300 } do
+			for _, until_reset in { 1800, 0 } do
+				local payload = golden()
+				local now = fmt(payload).now
+				local account = payload.accounts[1]
+				local limits = account.limits
+				account.label = "Synergy"
+				limits.state = reading
+				limits.reason = if reading == "error" then "network" else nil
+				limits.fetched_at = util.iso_utc(now - age)
+				limits.attempted_at = util.iso_utc(now)
+				local reset_at = util.iso_utc(now + until_reset)
+				limits.windows = { { kind = "session", used_pct = 78, remaining_pct = 22, reset_at = reset_at } }
+				if reading == "ok" then
+					payload.summary.tightest = {
+						account_id = account.id, vendor = "claude", label = account.label,
+						kind = "session", remaining_pct = 22, reset_at = reset_at,
+					}
+					payload.summary.next_reset = payload.summary.tightest
+				else
+					payload.summary.tightest, payload.summary.next_reset = nil, nil
+				end
+
+				local case = reading .. " age=" .. tostring(age) .. " reset in " .. tostring(until_reset)
+				local live = reading == "ok" and age == 299 and until_reset > 0
+				local old = reading == "ok" and age == 300
+				local f = fmt(payload)
+				local out = render(payload, "overview")
+				local card = find_key(out.main, "claude")
+				local gauge = find_key(card, "w1")
+				t.eq(contains(gauge, "Last reading: 22% left"), not live, case)
+				t.eq(find_key(gauge, "bar") ~= nil, live, case)
+				t.eq(find_key(gauge, "countdown") ~= nil, live, case)
+				t.truthy(find_key(gauge, "reset-at"), case)
+				local tiles = find_key(out.main, "stats").p.items
+				t.eq(contains(tiles[1].value, "22%"), live, case)
+				t.eq(tiles[2].value ~= "—", live, case)
+				local detail = find_key(details(payload, "claude:limits").main, "detail")
+				t.eq(contains(detail, "stale reading"), old, case)
+				t.eq(contains(detail, "Values are from the last successful read."), reading == "error", case)
+
+				local widget = widgets.view(payload, "claude", f)
+				t.eq(widget.value, if live then 0.22 else nil, case)
+				t.eq(contains(widget.card[1], "Last reading: 22% left"), not live, case)
+				local text = if live then "Synergy 22%"
+					elseif old then "Synergy · stale reading"
+					elseif reading == "error" then "Synergy · error"
+					else "Synergy · Waiting for a fresh usage reading"
+				t.eq(widget.text, text, case)
+			end
+		end
+	end
+end)
+
+t.test("freshness: a new Claude snapshot can report zero left after an old reading", function()
+	local payload = golden()
+	local now = fmt(payload).now
+	local limits = payload.accounts[1].limits
+	limits.fetched_at = util.iso_utc(now - 300)
+	local old = widgets.view(payload, "claude", fmt(payload))
+	t.eq(old.card[1].text, "Last reading: no session")
+	t.eq(old.value, nil)
+
+	limits.state = "ok"
+	limits.fetched_at = payload.generated_at
+	limits.windows = {
+		{ kind = "session", used_pct = 100, remaining_pct = 0, reset_at = util.iso_utc(now + 600) },
+		limits.windows[1],
+	}
+	local fresh = widgets.view(payload, "claude", fmt(payload))
+	t.eq(fresh.value, 0)
+	t.eq(fresh.text, "Main 0%")
+	t.truthy(contains(fresh.card[1], "0% left · resets"))
+	local gauge = find_key(find_key(render(payload, "overview").main, "claude"), "w1")
+	t.eq(find_key(gauge, "bar").p.value, 0)
+end)
+
 t.test("freshness: a reset at render time leaves the remaining live window usable", function()
 	local payload = with_scoped_week()
 	local limits = payload.accounts[1].limits

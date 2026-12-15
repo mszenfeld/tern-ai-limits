@@ -3,6 +3,7 @@
 -- ai_limits/payload.py). JSON null is an absent Lua field.
 
 local due = require("./due")
+local freshness = require("./freshness")
 local types = require("./types")
 local util = require("./util")
 
@@ -99,6 +100,7 @@ local function limits(record: Row?): Row
 	end
 
 	local out = status(record)
+	out.reading_source = values.reading_source
 	out.windows = windows
 	out.banked_resets = values.banked_resets
 	out.codex_credits = codex_credits
@@ -155,9 +157,9 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 			continue
 		end
 		table.insert(valid, account)
-		local state = account.limits.state
-		if state == "ok" or state == "no-session" then
-			for _, window in account.limits.windows do
+		local limits = account.limits
+		if freshness.current(limits.state, freshness.stale_claude(account.vendor, limits.fetched_at, now)) then
+			for _, window in limits.windows do
 				if util.has_elapsed(window.reset_at, now) then
 					continue
 				end

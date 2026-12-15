@@ -6,6 +6,7 @@
 
 local due = require("./due")
 local format = require("./format")
+local freshness = require("./freshness")
 local history = require("./history")
 local pace = require("./pace")
 local types = require("./types")
@@ -176,12 +177,13 @@ type Source = {
 	job: string?,
 	account: any,
 	setting: boolean,
+	stale: boolean?,
 }
 
 -- Every source in payload order: each account's limits, then its API
 -- credits (an invalid account has its settings error alone), the balances,
 -- then the settings that need fixing. Row ids are unique.
-local function sources(payload: Payload, balances: { any }): { Source }
+local function sources(payload: Payload, balances: { any }, now: number?): { Source }
 	local out: { Source } = {}
 	local used: { [string]: boolean } = {}
 	for i, account in list(payload.accounts) do
@@ -190,13 +192,15 @@ local function sources(payload: Payload, balances: { any }): { Source }
 		local valid = type(account.credits) == "table"
 		local icon = if valid then provider_icon(account.vendor) else "warn"
 		local limits = if type(account.limits) == "table" then account.limits else {}
+		local stale = now ~= nil and freshness.stale_claude(account.vendor, limits.fetched_at, now)
 		table.insert(out, {
 			id = unique(used, id .. ":limits"),
 			item = T.details.limits_item(who),
 			icon = icon,
 			description = format.source_description(account, "limits"),
-			state = format.state_text(limits, "limits", account.vendor),
+			state = format.limit_state_text(limits, account.vendor, stale),
 			record = limits,
+			stale = stale,
 			job = if valid then "windows" else nil,
 			account = account,
 			setting = not valid,
@@ -594,14 +598,31 @@ function M.new(ui: UI): View
 		}
 	end
 
+	-- The cached summary is rebuilt on a tick, but its source may age out
+	-- before then. Do not present that candidate as current.
+	local function summary_window_is_current(accounts: { any }, window: any, now: number): boolean
+		if type(window) ~= "table" or util.has_elapsed(window.reset_at, now) then
+			return false
+		end
+		if window.vendor == "claude" then
+			for _, account in accounts do
+				if account.id == window.account_id then
+					return not freshness.stale_claude(account.vendor, account.limits.fetched_at, now)
+				end
+			end
+		end
+		return true
+	end
+
 	-- At most four tiles, each only when the payload has something for it.
 	local function stats(payload: Payload, balances: { any }, f: F): Node?
 		local summary = if type(payload.summary) == "table" then payload.summary else {}
 		local items: { { [string]: any } } = {}
 
-		if #list(payload.accounts) > 0 then
+		local accounts = list(payload.accounts)
+		if #accounts > 0 then
 			local tightest = summary.tightest
-			local pct = if type(tightest) == "table" and not util.has_elapsed(tightest.reset_at, f.now)
+			local pct = if summary_window_is_current(accounts, tightest, f.now)
 				then util.finite(tightest.remaining_pct)
 				else nil
 			if pct ~= nil then
@@ -616,7 +637,7 @@ function M.new(ui: UI): View
 			end
 
 			local reset = summary.next_reset
-			local countdown = if type(reset) == "table" then f.countdown(reset.reset_at) else nil
+			local countdown = if summary_window_is_current(accounts, reset, f.now) then f.countdown(reset.reset_at) else nil
 			if countdown ~= nil then
 				table.insert(items, {
 					label = T.tile.next_reset,
@@ -735,11 +756,12 @@ function M.new(ui: UI): View
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
 		local body: { Node } = {}
-		local current_limits = limits.state == "ok" or limits.state == "no-session"
+		local stale = freshness.stale_claude(account.vendor, limits.fetched_at, f.now)
+		local current_limits = freshness.current(limits.state, stale)
 
 		local status: Node? = nil
 		if not current_limits then
-			local state = format.state_text(limits, "limits", account.vendor)
+			local state = format.limit_state_text(limits, account.vendor, stale)
 			status = with(ui.badge(state.label, VIEW_TONE[state.level]), { key = "status" })
 			if state.hint ~= nil then
 				table.insert(body, note("status-hint", state.hint))
@@ -747,7 +769,8 @@ function M.new(ui: UI): View
 		end
 
 		if limits.state == "no-session" then
-			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
+			local text = if stale then T.last_reading(T.no_session) else T.no_session
+			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(text, "muted") }, "muted"))
 		end
 		local forecasts: { { Spans } }? = nil
 		local all_elapsed = #windows > 0
@@ -967,7 +990,7 @@ function M.new(ui: UI): View
 			if type(source.account.plan) == "string" then
 				fact(T.details.fact.plan, source.account.plan)
 			end
-			if freshness == nil then
+			if freshness == nil and not source.stale then
 				local elapsed, live = false, false
 				for _, window in list(record.windows) do
 					if util.has_elapsed(window.reset_at, f.now) then
@@ -1099,7 +1122,7 @@ function M.new(ui: UI): View
 			}))
 		end
 
-		local listed = sources(payload, balances)
+		local listed = sources(payload, balances, f.now)
 		table.insert(page, tabs(state, listed))
 		if state.tab == "overview" then
 			local strip = stats(payload, balances, f)

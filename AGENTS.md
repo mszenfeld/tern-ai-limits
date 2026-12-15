@@ -14,10 +14,10 @@
 - Never put tokens, keys or paths in the cache, logs, UI or a process's
   arguments. Failures travel as fixed codes and log fixed lines, never
   exception text.
-- Never read, refresh or write Claude Code or Codex credentials. Read
-  subscription limits through the Claude Code status line and Codex App
-  Server. Only the user-facing Store API key command opens a prompt to
-  store a plugin API key.
+- Never read, refresh or write Claude Code or Codex credentials. Read Claude
+  limits through the status line or, on manual Refresh only, the official
+  Claude Code `/usage` panel. Read Codex limits through App Server. Only the
+  user-facing Store API key command opens a prompt to store a plugin API key.
 - A new endpoint or credential source must be added to the README's
   Permissions & privacy section.
 - Run `scripts/check.sh` before committing; it must pass with no luau-lsp

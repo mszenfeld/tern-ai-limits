@@ -5,6 +5,7 @@
 -- `view` is pure so tests can run it without `tern`.
 
 local format = require("./format")
+local freshness = require("./freshness")
 local types = require("./types")
 local util = require("./util")
 
@@ -77,14 +78,13 @@ end
 
 -- The hover card: the session and window rows, the API credits and the
 -- limits status, then Updated with its Refresh button, at most 32 rows.
-local function card(account: any, f: F, waiting: boolean): { WidgetCardRow }
-	local limits = if type(account.limits) == "table" then account.limits else {}
+local function card(account: any, limits: any, f: F, stale: boolean, waiting: boolean): { WidgetCardRow }
 	local windows = list(limits.windows)
-	local current_limits = limits.state == "ok" or limits.state == "no-session"
+	local current_limits = freshness.current(limits.state, stale)
 
 	local session: WidgetCardRow? = nil
 	if limits.state == "no-session" then
-		session = row(T.window.session, T.no_session, "muted")
+		session = row(T.window.session, if stale then T.last_reading(T.no_session) else T.no_session, "muted")
 	end
 
 	local credits_row: WidgetCardRow? = nil
@@ -119,7 +119,7 @@ local function card(account: any, f: F, waiting: boolean): { WidgetCardRow }
 	if waiting then
 		status = row(T.widget.status, T.limits.awaiting_reading, "muted")
 	elseif not current_limits then
-		local state = format.state_text(limits, "limits", account.vendor)
+		local state = format.limit_state_text(limits, account.vendor, stale)
 		status = row(T.widget.status, state.label, state.level)
 	end
 
@@ -184,11 +184,12 @@ function M.view(payload: Payload, id: string, f: F): WidgetView?
 	local label = if type(account.label) == "string" then account.label else id
 	local name = format.account_name(account)
 	local limits = if type(account.limits) == "table" then account.limits else {}
+	local stale = freshness.stale_claude(account.vendor, limits.fetched_at, f.now)
 	local view: WidgetView = { text = label .. " —", tone = CHROME_TONE.muted, command = COMMAND }
 	local window: any = nil
 	local pct: number? = nil
 	local waiting = false
-	if limits.state == "ok" or limits.state == "no-session" then
+	if freshness.current(limits.state, stale) then
 		window, pct, waiting = tightest(list(limits.windows), f.now)
 	end
 	if window ~= nil and pct ~= nil then
@@ -201,14 +202,14 @@ function M.view(payload: Payload, id: string, f: F): WidgetView?
 		view.text = label .. " · " .. T.limits.awaiting_reading
 		view.title = name .. ": " .. T.limits.awaiting_reading
 	elseif limits.state ~= nil then
-		local state = format.state_text(limits, "limits", account.vendor)
+		local state = format.limit_state_text(limits, account.vendor, stale)
 		view.text = label .. " · " .. state.label
 		view.tone = CHROME_TONE[state.level]
 		view.title = name .. ": " .. (state.hint or state.label)
 	else
 		view.title = name .. ": " .. T.widget.not_read
 	end
-	view.card = card(account, f, waiting)
+	view.card = card(account, limits, f, stale, waiting)
 	return view
 end
 

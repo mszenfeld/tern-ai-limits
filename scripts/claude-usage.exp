@@ -1,0 +1,70 @@
+# The plugin sends only the four controls below. The helper owns the PTY;
+# output goes to the in-memory screen reader, never to the user's terminal.
+log_user 0
+encoding system utf-8
+fconfigure stdout -encoding utf-8 -buffering none
+
+proc finish {code} {
+    global cli pid
+    if {[info exists cli]} {
+        catch {close -i $cli}
+        catch {exec /bin/kill -TERM $pid}
+        catch {wait -nowait -i $cli}
+    }
+    exit $code
+}
+
+# Only an empty, private directory belonging to this plugin may be trusted.
+# Reuse it so Claude Code does not accumulate a trust entry on every refresh.
+if {[catch {
+    set dir $env(AI_LIMITS_USAGE_DIR)
+    if {[catch {file type $dir}]} {
+        file mkdir $dir
+        file attributes $dir -permissions 0700
+    }
+    if {[file type $dir] ne "directory" || ![file owned $dir]
+        || ([file attributes $dir -permissions] & 0077) != 0} {
+        error "unsafe probe directory"
+    }
+    foreach entry [glob -nocomplain -tails -directory $dir * .*] {
+        if {$entry ni {. ..}} {error "nonempty probe directory"}
+    }
+    cd $dir
+    unset env(AI_LIMITS_USAGE_DIR)
+    if {$env(AI_LIMITS_DAEMON_PATH) ne ""} {
+        set env(PATH) "$env(AI_LIMITS_DAEMON_PATH):$env(PATH)"
+    }
+    unset env(AI_LIMITS_DAEMON_PATH)
+    if {$env(CLAUDE_CONFIG_DIR) eq ""} {
+        unset env(CLAUDE_CONFIG_DIR)
+    }
+    set env(TERM) xterm-256color
+    set env(TZ) UTC
+    set env(LC_ALL) en_US.UTF-8
+    set env(CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN) 1
+    set env(CLAUDE_CODE_SKIP_PROMPT_HISTORY) 1
+    set env(DISABLE_AUTOUPDATER) 1
+    set stty_init {rows 120 columns 160 -echo}
+    spawn -noecho claude --setting-sources user --strict-mcp-config --mcp-config {{"mcpServers":{}}} \
+        --settings {{"remoteControlAtStartup":false,"disableAllHooks":true}} --tools {}
+    set cli $spawn_id
+    set pid [exp_pid -i $cli]
+}]} {finish 1}
+
+match_max -i $cli 8192
+expect_background -i $cli -re {(?s).+} {
+    puts -nonewline $expect_out(0,string)
+} eof {finish 1}
+expect_background -i $user_spawn_id -re {([^\r\n]+)\r?\n} {
+    switch -- $expect_out(1,string) {
+        up {send -i $cli -- "\033\[A"}
+        down {send -i $cli -- "\033\[B"}
+        enter {send -i $cli -- "\r"}
+        usage {send -i $cli -- "/usage\r"}
+        quit {finish 0}
+        default {finish 1}
+    }
+} eof {finish 1}
+trap {finish 1} {SIGHUP SIGTERM SIGINT}
+after 16000 {finish 1}
+vwait forever

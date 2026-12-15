@@ -112,7 +112,8 @@ To pick specific accounts, list them like this:
   may have 1–40 characters after trimming.
 - `config_dir` is for Claude Code and `codex_home` for Codex. A path is `~`,
   `~/…` or absolute; relative paths are invalid. Without one, Claude uses
-  `~/.claude` and Codex `CODEX_HOME` or `~/.codex`.
+  its normal default configuration and Codex uses `CODEX_HOME` or `~/.codex`.
+  Leave `config_dir` unset for a login you normally start with plain `claude`.
 - `codex_bin` optionally selects an absolute or `~/…` path to the Codex
   executable for that account. Use it when Tern's `PATH` does not find the
   installation you use in your terminal.
@@ -180,12 +181,21 @@ Point the plugin's `config_dir` at the same profile if you use a custom
 directory. For an existing inline command with shell pipes or redirections,
 put that command in a script and pass the script after `--`.
 
-Send Claude Code a message and wait for its response, then refresh AI Limits.
-Claude Code sends the [status line input](https://code.claude.com/docs/en/statusline#rate-limit-usage)
-after a response. Refresh reads the latest snapshot and shows its timestamp as
-the last read. It can't ask Claude Code for a new snapshot. The status line
-only supplies the shared five-hour and weekly windows; it leaves out plan
-names, per-model windows and extra usage.
+The status line is optional and supplies automatic readings. Claude Code sends
+the [status line input](https://code.claude.com/docs/en/statusline#rate-limit-usage)
+after a response. After five minutes without a new reading, the panel and
+widget show the percentages as last readings rather than current values.
+
+On macOS, press **Refresh** to read the official Claude Code
+[`/usage` panel](https://code.claude.com/docs/en/commands#all-commands).
+The widget refreshes its account; the main panel refreshes all accounts.
+This uses `claude` on `PATH` and `/usr/bin/expect` to open a short-lived
+terminal. It sends `/usage`, not a prompt to the model. If the panel is
+unavailable or its output changes, AI Limits keeps the last reading and
+shows the failure. Automatic polling never opens a terminal.
+
+AI Limits shows the shared five-hour and weekly windows, not per-model
+limits or extra usage. Reset times shown by `/usage` have minute precision.
 
 AI Limits calls [`claude auth status`](https://code.claude.com/docs/en/cli-reference#cli-commands)
 for the same profile to read its subscription type. If Claude Code returns
@@ -304,9 +314,11 @@ that shortcut for AI Limits instead.
 
 AI Limits checks which sources are due a second after loading, then every
 minute. Use `r`, the panel button or a widget's Refresh to check manually.
-Attempts for the same source are at least 30 seconds apart. If the clock
-moves backwards, the next attempt starts that interval again. A refresh has a
-25-second budget. A slow or failing source doesn't hide the others.
+Manual attempts for the same source are at least 30 seconds apart. An
+automatic Claude snapshot read does not delay a manual Claude `/usage` check.
+If the clock moves backwards, the next attempt starts that interval again.
+A refresh has a 25-second budget. A slow or failing source doesn't hide the
+others.
 
 After a timeout, HTTP failure, rate limit or network error, AI Limits shows
 the last successful reading as historical data. After a window resets, its
@@ -336,7 +348,7 @@ downloads, bounds each request's time and identifies itself as
 refused before anything runs. Tern's own `tern.fetch` is not used because it
 follows redirects and would forward `x-api-key` with them.
 
-Subscription usage uses two local interfaces:
+Subscription usage goes through the official CLIs:
 
 - Claude Code's opt-in status line helper writes an owner-only
   `ai-limits-status.json` under the selected Claude configuration directory.
@@ -348,7 +360,14 @@ Subscription usage uses two local interfaces:
   To label the subscription, the plugin runs `claude auth status` with
   `CLAUDE_CONFIG_DIR` set for that profile. It keeps only a recognized plan
   name from the JSON response, never the email address, organization details
-  or raw output. It skips this command when you set the `plan` override.
+  or raw output. It skips the plan lookup when you set the `plan` override.
+- Manual Claude refresh checks the subscription login with `claude auth
+  status`, then opens the CLI in a private, empty directory under the
+  plugin's data folder. It disables user hooks, MCP servers, Remote Control
+  startup and prompt history for that process. Claude Code handles its own
+  authentication and quota request. AI Limits parses the rendered terminal
+  output in memory and keeps only the shared windows, reset times, read time
+  and recognized plan, never the terminal output or credentials.
 - The plugin launches `codex app-server --listen stdio://`, with the profile
   directory set through the child process's `CODEX_HOME`. It calls
   `account/read` without asking for a token refresh, then
@@ -393,12 +412,12 @@ instead of raw exceptions. There is no telemetry.
   New Anthropic subscribers can claim their credits after 7 days.
 - API keys are macOS-only (Keychain).
 - `"accounts": {}` reads as an empty list, not as an invalid setting.
-- `no session` means the Claude Code status line reported a weekly limit but
-  no five-hour limit. If the status line stops supplying rate limits, the
-  helper leaves the last snapshot untouched; it remains dated and its windows
-  stop counting as current after their reported reset. A missing snapshot
-  shows setup instructions. An invalid snapshot or App Server reply is an
-  error.
+- `no session` means Claude Code reported a weekly limit but no five-hour
+  limit. If the status line stops supplying limits, the helper leaves the
+  last snapshot untouched. A reading stops counting as current after five
+  minutes or at its reported reset, whichever comes first. A missing
+  snapshot shows the options for a manual or automatic reading. An invalid
+  snapshot, unreadable `/usage` panel or invalid App Server reply is an error.
 - `Runs out in ~…` and `~…% left at reset` assume the average rate since
   the window opened, so a burst early in the window weighs as much as the
   last hour. They show once a tenth of the window has gone and something has

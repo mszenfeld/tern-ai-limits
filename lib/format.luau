@@ -139,6 +139,8 @@ M.text = {
 	end,
 	limits = {
 		no_windows = "No usage windows reported for this login.",
+		stale = "stale reading",
+		stale_hint = "Claude Code has not reported usage in the last 5 minutes.",
 		awaiting_reading = "Waiting for a fresh usage reading",
 		some_elapsed = "Some usage windows have reset since the last reading.",
 	},
@@ -198,9 +200,12 @@ M.text = {
 		not_read = "not read yet",
 	},
 	hint = {
-		no_session = "The last Claude Code status line reported a weekly limit but no 5-hour limit.",
+		no_session = "The last Claude Code reading reported a weekly limit but no 5-hour limit.",
 		not_logged_in = "No Codex login. Run codex login with this CODEX_HOME.",
-		claude_statusline_missing = "Enable the AI Limits status line helper in Claude Code, then complete a response.",
+		claude_statusline_missing = "Press Refresh to run Claude Code /usage, or enable the status line helper for automatic readings.",
+		claude_usage_login = "Sign in to Claude Code with this subscription, then press Refresh.",
+		claude_usage_setup = "Finish Claude Code’s setup for this profile, then press Refresh.",
+		claude_usage_unavailable = "Could not read the Claude Code /usage panel. Check /usage in this profile, then retry.",
 		codex_app_server_missing = "Make sure codex is on Tern’s PATH or set codex_bin to a working executable.",
 		codex_app_server_unsupported = "Update Codex to a version with the App Server rate limits method.",
 		codex_app_server_error = "Codex App Server could not read your limits. Check the account in Codex.",
@@ -311,6 +316,7 @@ M.text = {
 	},
 	source = {
 		claude_limits = "Claude Code status line snapshot",
+		claude_usage = "Claude Code · /usage",
 		codex_limits = "Codex App Server · account/rateLimits/read",
 		anthropic_credits = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
@@ -430,6 +436,9 @@ local STATES: { [string]: { label: string, level: Level } } = {
 local SIMPLE_HINTS: { [string]: string } = {
 	["keychain-denied"] = T.hint.keychain_denied,
 	["claude-statusline-missing"] = T.hint.claude_statusline_missing,
+	["claude-usage-login"] = T.hint.claude_usage_login,
+	["claude-usage-setup"] = T.hint.claude_usage_setup,
+	["claude-usage-unavailable"] = T.hint.claude_usage_unavailable,
 	["codex-app-server-missing"] = T.hint.codex_app_server_missing,
 	["codex-app-server-unsupported"] = T.hint.codex_app_server_unsupported,
 	["codex-app-server-error"] = T.hint.codex_app_server_error,
@@ -483,6 +492,14 @@ function M.state_text(source: any, kind: string, _vendor: any): StateText
 	}
 end
 
+-- An old successful snapshot is historical. Keep errors and their hints.
+function M.limit_state_text(source: any, vendor: any, stale: boolean): StateText
+	if stale and (source.state == "ok" or source.state == "no-session") then
+		return { label = T.limits.stale, level = "muted", hint = T.limits.stale_hint }
+	end
+	return M.state_text(source, "limits", vendor)
+end
+
 -- "Anthropic", or with `short` "Claude"; unknown vendors read "Invalid account".
 function M.vendor_name(vendor: any, short: boolean?): string
 	if vendor == "claude" then
@@ -512,7 +529,10 @@ function M.source_description(account: any, kind: string): string
 		return T.source.config
 	end
 	if kind == "limits" then
-		return if account.vendor == "claude" then T.source.claude_limits else T.source.codex_limits
+		if account.vendor == "claude" then
+			return if limits.reading_source == "claude-usage" then T.source.claude_usage else T.source.claude_limits
+		end
+		return T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	return if credits.provider == "anthropic"

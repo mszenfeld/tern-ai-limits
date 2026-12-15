@@ -137,6 +137,8 @@ function fake.deps(opts: any?): any
 	end
 	deps.platform = o.platform or "linux"
 	deps.home = o.home or "/home/test"
+	deps.plugin_dir = "/plugin"
+	deps.plugin_data = fake.DATA_DIR
 	deps.getenv = function(name: string): string?
 		return deps.env[name]
 	end
@@ -262,8 +264,8 @@ function fake.deps(opts: any?): any
 			return
 		end
 		local answer = deps.answers[key]
-		if key == "claude\0auth\0status" then
-			local directory = run_opts.env.CLAUDE_CONFIG_DIR
+		if key == "claude\0auth\0status" or key == "env\0-u\0CLAUDE_CONFIG_DIR\0claude\0auth\0status" then
+			local directory = if run_opts.env ~= nil then run_opts.env.CLAUDE_CONFIG_DIR else deps.home .. "/.claude"
 			answer = deps.claude_auth[directory] or { status = 1 }
 		end
 		if answer == nil then

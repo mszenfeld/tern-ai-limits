@@ -155,6 +155,8 @@ function M.real(): Deps
 		end,
 		platform = tern.runtime.os,
 		home = tern.getenv("HOME") or "",
+		plugin_dir = tern.plugin.dir,
+		plugin_data = tern.plugin.data,
 		getenv = function(name: string): string?
 			return tern.getenv(name)
 		end,

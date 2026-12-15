@@ -12,6 +12,7 @@ local secrets = require("./secrets")
 local types = require("./types")
 local util = require("./util")
 local claude = require("./sources/claude")
+local claude_usage = require("./sources/claude_usage")
 local codex = require("./sources/codex")
 local costs = require("./sources/costs")
 local openrouter = require("./sources/openrouter")
@@ -43,13 +44,15 @@ export type Engine = {
 	unsaved: boolean,
 	generation: number,
 	listeners: { () -> () },
+	queued_usage: { account_id: string? }?,
 	on_change: (self: Engine, fn: () -> ()) -> (),
 	publish: (self: Engine) -> (),
-	refresh: (self: Engine, mode: RefreshMode) -> (),
+	refresh: (self: Engine, mode: RefreshMode, account_id: string?) -> (),
 }
 
 local REFRESH_BUDGET_MS = 25000
 local SOURCE_TIMEOUT_MS = 10000
+local USAGE_TIMEOUT_MS = 15000
 local STORAGE_ERROR = "storage-error"
 
 -- Every valid account gets a limits and a credits job; OpenRouter is planned
@@ -92,7 +95,11 @@ local function binding(deps: Deps, job: Job, settings: Settings): string
 			end
 		elseif spec.vendor == "claude" then
 			table.insert(parts, "statusline-v1")
-			table.insert(parts, claude.directory(deps, spec.config_dir))
+			local directory = claude.directory(deps, spec.config_dir)
+			table.insert(parts, directory)
+			if spec.config_dir ~= nil and directory == claude.directory(deps, nil) then
+				table.insert(parts, "explicit-config-dir")
+			end
 		else
 			table.insert(parts, "app-server-v1")
 			table.insert(parts, codex.directory(deps, spec.codex_home) or "")
@@ -129,14 +136,31 @@ end
 local CARRY_REASONS = { http = true, ["rate-limited"] = true, network = true }
 local FETCHED_STATES = { ok = true, ["no-session"] = true }
 
--- The record for a finished attempt. A transient failure keeps the previous
--- successful data and fetch time; other failures clear prior data.
-local function merge(job: Job, previous: { [string]: any }?, outcome: SourceResult, attempted_at: string): { [string]: any }
+local function uses_claude_usage(job: Job, mode: RefreshMode): boolean
+	return mode == "usage" and job.kind == "windows" and job.vendor == "claude"
+end
+
+-- Failed manual reads preserve the last reading. A later poll must not
+-- replace newer /usage data with an older (or missing) local snapshot.
+local function merge(
+	job: Job, previous: { [string]: any }?, outcome: SourceResult, attempted_at: string, manual: boolean?
+): { [string]: any }
+	local fetched = FETCHED_STATES[outcome.state] == true
+	local manual_attempt = if previous == nil then nil else previous.manual_attempted_at
+	if not manual and job.kind == "windows" and job.vendor == "claude" and previous ~= nil and manual_attempt ~= nil
+		and (previous.reading_source == "claude-usage" or not FETCHED_STATES[previous.state]) then
+		local last_read = util.parse_iso(previous.fetched_at)
+		if last_read ~= nil and (outcome.observed_at == nil or outcome.observed_at <= last_read) then
+			local kept = table.clone(previous)
+			kept.attempted_at = attempted_at
+			return kept
+		end
+	end
 	local fields = if job.kind == "windows"
 		then cache_mod.LIMIT_FIELDS
 		elseif job.kind == "costs" then cache_mod.CREDIT_FIELDS
 		else cache_mod.BALANCE_FIELDS
-	local carry = outcome.state == "timeout"
+	local carry = (manual and not fetched) or outcome.state == "timeout"
 		or (outcome.state == "error" and outcome.reason ~= nil and CARRY_REASONS[outcome.reason] == true)
 	local data: { [string]: any } = if type(outcome.data) == "table" then outcome.data else {}
 	if carry and previous ~= nil and previous.fetched_at ~= nil then
@@ -149,8 +173,14 @@ local function merge(job: Job, previous: { [string]: any }?, outcome: SourceResu
 		end
 	end
 	local fetched_at = if carry and previous ~= nil then previous.fetched_at else nil
-	if FETCHED_STATES[outcome.state] then
+	if fetched then
 		fetched_at = if outcome.observed_at ~= nil then util.iso_utc(outcome.observed_at) else attempted_at
+	end
+	if job.kind == "windows" and job.vendor == "claude" then
+		record.manual_attempted_at = if manual then attempted_at else manual_attempt
+		if manual and record.plan == nil and previous ~= nil then
+			record.plan = previous.plan
+		end
 	end
 	record.vendor = job.vendor
 	record.state = outcome.state
@@ -175,6 +205,7 @@ local function start_job(
 	now: number,
 	auto_openrouter: boolean,
 	openrouter_key: types.KeyRef?,
+	manual_usage: boolean,
 	done: (SourceResult) -> (),
 	alive: () -> boolean
 )
@@ -185,6 +216,8 @@ local function start_job(
 		done(result.make("error", "bad-response"))
 	elseif job.kind == "costs" then
 		costs.fetch(deps, spec, timeout_ms, now, done, alive)
+	elseif manual_usage then
+		claude_usage.fetch(deps, spec, timeout_ms, done, alive)
 	elseif spec.vendor == "claude" then
 		claude.fetch(deps, spec, timeout_ms, done, alive)
 	else
@@ -258,6 +291,11 @@ local function save(self: Engine, c: Cache)
 end
 
 local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: number, mode: RefreshMode): boolean
+	if uses_claude_usage(job, mode) then
+		local attempted = if record == nil then nil else util.parse_iso(record.manual_attempted_at)
+		return attempted == nil or due.attempt_is_due(attempted, now, due.REFRESH_FLOOR_S)
+	end
+	local poll_mode: RefreshMode = if mode == "usage" then "force" else mode
 	local settings = self.settings
 	if job.kind == "balance" and settings.openrouter == nil and record == nil then
 		-- Auto mode without a cached balance: probe the Keychain for a key.
@@ -265,14 +303,22 @@ local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: n
 		if last_probe == nil then
 			return true
 		end
-		local floor = if mode == "force" then due.REFRESH_FLOOR_S else settings.intervals.balance
+		local floor = if poll_mode == "force" then due.REFRESH_FLOOR_S else settings.intervals.balance
 		return due.attempt_is_due(last_probe, now, floor)
 	end
-	return due.record_is_due(job.kind, job.vendor, record, settings.intervals, now, mode)
+	return due.record_is_due(job.kind, job.vendor, record, settings.intervals, now, poll_mode)
 end
 
-local function refresh(self: Engine, mode: RefreshMode)
+local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 	if self.refreshing then
+		if mode == "usage" then
+			local queued = self.queued_usage
+			if queued == nil then
+				self.queued_usage = { account_id = account_id }
+			elseif queued.account_id ~= account_id then
+				queued.account_id = nil
+			end
+		end
 		return
 	end
 	local deps = self.deps
@@ -301,6 +347,9 @@ local function refresh(self: Engine, mode: RefreshMode)
 
 	local due_jobs: { Job } = {}
 	for _, job in jobs do
+		if account_id ~= nil and (job.spec == nil or job.spec.id ~= account_id) then
+			continue
+		end
 		if is_due(self, job, sources[job.key], now, mode) then
 			table.insert(due_jobs, job)
 		end
@@ -351,7 +400,7 @@ local function refresh(self: Engine, mode: RefreshMode)
 					end
 					self.openrouter_available = outcome.reason ~= "openrouter-key-missing"
 				end
-				local record = merge(job, sources[job.key], outcome, attempted_at)
+				local record = merge(job, sources[job.key], outcome, attempted_at, uses_claude_usage(job, mode))
 				record.binding = self.bindings[job.key]
 				sources[job.key] = record
 			end
@@ -362,6 +411,11 @@ local function refresh(self: Engine, mode: RefreshMode)
 		end
 		self.refreshing = false
 		self:publish()
+		local queued = self.queued_usage
+		if queued ~= nil then
+			self.queued_usage = nil
+			self:refresh("usage", queued.account_id)
+		end
 	end
 
 	timer = deps.after(REFRESH_BUDGET_MS, finish)
@@ -395,10 +449,12 @@ local function refresh(self: Engine, mode: RefreshMode)
 			end)
 		end
 
-		local timeout_ms = math.floor(math.min(SOURCE_TIMEOUT_MS, deadline - deps.monotonic_ms()))
+		local manual_usage = uses_claude_usage(job, mode)
+		local budget = if manual_usage then USAGE_TIMEOUT_MS else SOURCE_TIMEOUT_MS
+		local timeout_ms = math.floor(math.min(budget, deadline - deps.monotonic_ms()))
 		if timeout_ms <= 0 then
 			done(result.make("timeout"))
-		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive) then
+		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, manual_usage, done, alive) then
 			done(result.make("error", "bad-response"))
 		end
 	end

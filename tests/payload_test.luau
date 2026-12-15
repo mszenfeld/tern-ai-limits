@@ -79,6 +79,36 @@ t.test("payload: summary ties, future resets, rounding and failed sources", func
 	t.eq(out.balances[1].balance_usd, 100.0)
 end)
 
+t.test("payload: the age of a Claude snapshot controls its summary, not the last attempt", function()
+	local settings = parse(fixture.scenario().raw)
+	local cache = empty_cache()
+	local session = { kind = "session", used_pct = 78, reset_at = util.iso_utc(NOW + 3600) }
+	local claude_limits = {
+		vendor = "claude", state = "ok", windows = { session },
+		fetched_at = util.iso_utc(NOW), attempted_at = util.iso_utc(NOW + 299),
+	}
+	cache.sources["claude:limits"] = claude_limits
+	cache.sources["codex:limits"] = {
+		vendor = "codex", state = "ok", fetched_at = util.iso_utc(NOW),
+		windows = { { kind = "week", used_pct = 40, reset_at = util.iso_utc(NOW + 7200) } },
+	}
+
+	local fresh = build(settings, cache, { now = NOW + 299 })
+	t.eq(fresh.summary.tightest.remaining_pct, 22)
+	t.eq(fresh.summary.next_reset.account_id, "claude")
+
+	local stale = build(settings, cache, { now = NOW + 300 })
+	t.eq(stale.summary.tightest.account_id, "codex", "Codex is not subject to the snapshot age limit")
+	t.eq(stale.summary.next_reset.account_id, "codex")
+	t.eq(stale.accounts[1].limits.windows[1].remaining_pct, 22, "the last reading is retained")
+
+	session.used_pct = 100
+	claude_limits.fetched_at = util.iso_utc(NOW + 300)
+	local updated = build(settings, cache, { now = NOW + 300 })
+	t.eq(updated.summary.tightest.remaining_pct, 0)
+	t.eq(updated.summary.next_reset.account_id, "claude")
+end)
+
 t.test("payload: aggregate credits exclude an elapsed cycle but retain the last reading", function()
 	local settings, cache = refreshed()
 	local claude_cycle = cache.sources["claude:credits"]

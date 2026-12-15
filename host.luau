@@ -108,9 +108,9 @@ engine:on_change(function()
 	render_panels()
 end)
 
-local function refresh(mode: types.RefreshMode)
+local function refresh(mode: types.RefreshMode, account_id: string?)
 	if not pcall(function()
-		engine:refresh(mode)
+		engine:refresh(mode, account_id)
 	end) then
 		tern.log.warn("ai-limits: refresh failed")
 	end
@@ -129,7 +129,7 @@ deps.after(TICK_MS, tick)
 -- The Refresh button of a widget's hover card.
 tern.on("widget_action", function(ev: WidgetActionEvent, _cx: EffectCx): boolean
 	if ev.act == "refresh" then
-		refresh("force")
+		refresh("usage", ev.widget)
 		return true
 	end
 	return false
@@ -209,7 +209,7 @@ local panel_block: BlockDef<Panel> = {
 			return true
 		end
 		if key.name == "r" and not key.shift then
-			refresh("force")
+			refresh("usage")
 			return true
 		end
 		if panel.tab == "overview" and not key.shift then
@@ -250,7 +250,7 @@ local panel_block: BlockDef<Panel> = {
 		elseif ev.ev == "action" and ev.act == "back" then
 			back_to_overview(panel, cx)
 		elseif ev.ev == "action" and ev.act == "refresh" then
-			refresh("force")
+			refresh("usage")
 		elseif ev.ev == "action" and ev.act == "settings" then
 			edit_settings(cx)
 		end
