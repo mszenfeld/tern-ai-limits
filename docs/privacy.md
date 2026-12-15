@@ -25,7 +25,9 @@ service or the explicit items configured in `config.json` under `keys`.
 It uses `/usr/bin/security find-generic-password` with `-w`. **Store API key…**
 opens a terminal where `security` asks for the key. See
 [API keys and Keychain prompts](api-credits.md#store-api-keys) before enabling
-these features.
+these features. **View API balance** opens the provider's billing page in a
+browser. AI Limits doesn't read your browser session or send the page your
+stored API key.
 
 | GET endpoint | What it sends and reads |
 | --- | --- |

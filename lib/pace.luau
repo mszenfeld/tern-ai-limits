@@ -1,7 +1,6 @@
 --!strict
--- How a usage window or a credit cycle is going: how much of its time has
--- gone, and where the use since it opened leads at the same rate. Pure: no
--- `tern` global.
+-- How a usage window is going: how much of its time has gone, and where the
+-- use since it opened leads at the same rate. Pure: no `tern` global.
 
 local util = require("./util")
 
@@ -64,17 +63,6 @@ function M.window(window: any, now: number): Pace?
 		end
 	end
 	return out
-end
-
--- The share of a credit cycle (`cycle_start`, `cycle_end`) gone at `now`,
--- 0–1, or nil without both bounds.
-function M.cycle(credits: any, now: number): number?
-	local start = if type(credits.cycle_start) == "string" then util.parse_iso(credits.cycle_start) else nil
-	local finish = if type(credits.cycle_end) == "string" then util.parse_iso(credits.cycle_end) else nil
-	if start == nil or finish == nil or finish <= start then
-		return nil
-	end
-	return math.clamp((now - start) / (finish - start), 0, 1)
 end
 
 return M

@@ -40,10 +40,7 @@
         "fetched_at": "2026-11-02T13:49:00Z",
         "provider": "anthropic",
         "key_name": "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
-        "grant_usd": 200.0,
         "spent_usd": 58.0,
-        "remaining_usd": 142.0,
-        "over_grant": false,
         "cycle_start": "2026-10-10T00:00:00Z",
         "cycle_end": "2026-11-10T00:00:00Z",
         "data_as_of": "2026-11-02T10:00:00Z"
@@ -71,10 +68,7 @@
         "fetched_at": null,
         "provider": "anthropic",
         "key_name": "AI_LIMITS_WORK_ADMIN_KEY",
-        "grant_usd": 100.0,
         "spent_usd": null,
-        "remaining_usd": null,
-        "over_grant": null,
         "cycle_start": "2026-11-01T00:00:00Z",
         "cycle_end": "2026-12-01T00:00:00Z",
         "data_as_of": null
@@ -103,10 +97,7 @@
         "fetched_at": null,
         "provider": "anthropic",
         "key_name": null,
-        "grant_usd": null,
         "spent_usd": null,
-        "remaining_usd": null,
-        "over_grant": null,
         "cycle_start": null,
         "cycle_end": null,
         "data_as_of": null
@@ -134,10 +125,7 @@
         "fetched_at": null,
         "provider": "anthropic",
         "key_name": null,
-        "grant_usd": null,
         "spent_usd": null,
-        "remaining_usd": null,
-        "over_grant": null,
         "cycle_start": null,
         "cycle_end": null,
         "data_as_of": null
@@ -175,10 +163,7 @@
         "fetched_at": "2026-11-02T13:49:00Z",
         "provider": "openai",
         "key_name": "AI_LIMITS_OPENAI_ADMIN_KEY",
-        "grant_usd": 200.0,
         "spent_usd": 237.0,
-        "remaining_usd": 0.0,
-        "over_grant": true,
         "cycle_start": "2026-10-28T00:00:00Z",
         "cycle_end": "2026-11-28T00:00:00Z",
         "data_as_of": null
@@ -242,25 +227,6 @@
       "model": null,
       "seconds": null,
       "reset_at": "2026-11-04T17:59:00Z"
-    },
-    "credits": {
-      "remaining_usd": 142.0,
-      "grant_usd": 400.0,
-      "valid_until": "2026-11-10T00:00:00Z",
-      "parts": [
-        {
-          "account_id": "claude",
-          "vendor": "claude",
-          "label": "Main",
-          "remaining_usd": 142.0
-        },
-        {
-          "account_id": "codex",
-          "vendor": "codex",
-          "label": "Main",
-          "remaining_usd": 0.0
-        }
-      ]
     },
     "openrouter_usd": 9.6,
     "accounts": 5,

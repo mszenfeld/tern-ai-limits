@@ -55,7 +55,7 @@ export type KeyRef = { service: string, account: string? }
 
 -- `keychain` is the item named for `key_name` in config.json's `keys`; nil
 -- means service "tern-ai-limits", account `key_name`.
-export type Credits = { grant_usd: number, cycle_day: number, key_name: string, keychain: KeyRef? }
+export type Credits = { cycle_day: number, key_name: string, keychain: KeyRef? }
 
 export type AccountSpec = {
 	kind: "account",

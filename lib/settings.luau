@@ -32,6 +32,7 @@ local ACCOUNT_FIELDS = {
 	codex_bin = true,
 	credits = true,
 }
+-- Older configs may still contain grant_usd. It no longer affects spend.
 local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
 local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true, keys = true }
 local KEY_FIELDS = { service = true, account = true }
@@ -119,7 +120,7 @@ local function default_accounts(
 	return entries
 end
 
--- Credits, an invalid field path, or nil for unconfigured credits. `keys`
+-- Spend settings, an invalid field path, or nil if unconfigured. `keys`
 -- maps key names to the Keychain items that hold them.
 local function parse_credits(raw: any, vendor: string, keys: { [string]: KeyRef }): (Credits?, string?)
 	if raw == nil then
@@ -132,10 +133,6 @@ local function parse_credits(raw: any, vendor: string, keys: { [string]: KeyRef 
 	if unknown ~= nil then
 		return nil, "credits." .. unknown
 	end
-	local grant = raw.grant_usd
-	if type(grant) ~= "number" or not (grant > 0 and grant <= 100000) then
-		return nil, "credits.grant_usd"
-	end
 	local day = raw.cycle_day
 	if type(day) ~= "number" or not is_integer(day) or day < 1 or day > 31 then
 		return nil, "credits.cycle_day"
@@ -147,7 +144,7 @@ local function parse_credits(raw: any, vendor: string, keys: { [string]: KeyRef 
 	if not valid_key_name(key_name) then
 		return nil, "credits.admin_key"
 	end
-	return { grant_usd = grant, cycle_day = day, key_name = key_name, keychain = keys[key_name] }, nil
+	return { cycle_day = day, key_name = key_name, keychain = keys[key_name] }, nil
 end
 
 -- A validated account or the first invalid field path.

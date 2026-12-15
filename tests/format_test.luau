@@ -200,11 +200,11 @@ t.test("format: names and source descriptions carry no paths", function()
 	t.eq(f.source_description(claude, "limits"), "Claude Code status line snapshot")
 	t.eq(
 		f.source_description(claude, "credits"),
-		"Anthropic Usage and Cost Analytics API (Admin key K) · grant − spend since cycle start"
+		"Anthropic Usage and Cost Analytics API (Admin key K) · organization spend since the cycle began"
 	)
 	local codex = { vendor = "codex", credits = { provider = "openai" } }
 	t.eq(f.source_description(codex, "limits"), "Codex App Server · account/rateLimits/read")
-	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · grant − spend since cycle start")
+	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · organization spend since the cycle began")
 	local broken = { vendor = nil, limits = { reason = "invalid-config" } }
 	t.eq(f.source_description(broken, "limits"), "Plugin settings (config.json)")
 	t.eq(format.text.source.openrouter("AI_LIMITS_OPENROUTER_KEY"), "OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)")
@@ -212,6 +212,51 @@ t.test("format: names and source descriptions carry no paths", function()
 	t.eq(format.text.counts(5, 2), "5 accounts · 2 providers")
 	t.eq(format.text.banked(1), "1 reset banked")
 	t.eq(format.text.banked(2), "2 resets banked")
+end)
+
+t.test("format: API spend names the cycle it covers; zero is an amount, kept readings are marked", function()
+	local function reading(state: string?, spent: number?, cycle_end: string?): any
+		return f.spend({
+			state = state,
+			spent_usd = spent,
+			cycle_start = "2026-10-10T00:00:00Z",
+			cycle_end = cycle_end or "2026-11-10T00:00:00Z",
+		})
+	end
+	t.eq(reading("ok", 58), { amount = "$58.00", current = true, period = "organization total since Oct 10" })
+	t.eq(reading("ok", 0), { amount = "$0.00", current = true, period = "organization total since Oct 10" }, "zero")
+	t.eq(reading("ok", nil), nil, "no amount, nothing to show")
+	t.eq(
+		reading("timeout", 58),
+		{ amount = "Last reading: $58.00", current = false, period = "organization total since Oct 10" },
+		"kept from a failed refresh"
+	)
+	t.eq(
+		reading("ok", 58, "2026-11-02T13:49:00Z"),
+		{ amount = "Last reading: $58.00", current = false, period = "organization total Oct 10 – Nov 2 · cycle ended" },
+		"a cycle is over at its end time"
+	)
+	t.eq(reading("ok", 0, "2026-11-02T13:49:01Z").current, true, "still running a second before")
+	t.eq(f.spend({ state = "ok", spent_usd = 58 }), { amount = "$58.00", current = true }, "no start, no period")
+	local plus_two = format.new(NOW, function(ts: number)
+		return utc(ts + 7200)
+	end)
+	t.eq(plus_two.spend({ state = "ok", spent_usd = 1, cycle_start = "2026-10-09T23:00:00Z" }).period, "organization total since Oct 10")
+	t.eq(
+		f.state_text({ state = "not-configured" }, "credits", "codex").hint,
+		"Add a credits block to this account to show its organization's API spend."
+	)
+end)
+
+t.test("format: each vendor's API balance is a fixed provider billing page", function()
+	t.eq(format.api_balance("claude"), { url = "https://platform.claude.com/spending/billing", site = "Claude Console" })
+	t.eq(
+		format.api_balance("codex"),
+		{ url = "https://platform.openai.com/settings/organization/billing/credit-grants", site = "OpenAI Platform" }
+	)
+	t.eq(format.api_balance("openrouter"), nil, "OpenRouter's balance is read, not linked")
+	t.eq(format.api_balance(nil), nil, "an invalid account")
+	t.eq(format.text.spend.opens("OpenAI Platform"), "Opens OpenAI Platform billing")
 end)
 
 t.test("format: tone maps use the documented tone names", function()

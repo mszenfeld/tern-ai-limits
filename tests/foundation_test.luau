@@ -66,21 +66,6 @@ t.test("cycles: the instant is converted to UTC before selecting the cycle", fun
 	t.eq(util.iso_utc(finish), "2027-03-01T00:00:00Z")
 end)
 
-t.test("cycles: remaining is rounded, clamped and marks overspending", function()
-	local cases = {
-		{ 200.0, 237.0, 0.0, true },
-		{ 200.0, 58.0, 142.0, false },
-		{ 200.0, 200.0, 0.0, false },
-		{ 200.0, 0.0, 200.0, false },
-		{ 200.0, 58.123, 141.88, false },
-		{ 200.0, 200.001, 0.0, true },
-	}
-	for _, case in cases do
-		local remaining, over = cycles.estimate_remaining(case[1], case[2])
-		t.eq({ remaining, over }, { case[3], case[4] }, tostring(case[2]))
-	end
-end)
-
 -- decimal (R10)
 
 local function dollars(...: string): number?
@@ -218,7 +203,7 @@ t.test("settings: valid accounts expand paths, strip labels and default key name
 				codex_home = "~/codex-work",
 				codex_bin = "~/.local/bin/codex",
 				plan = "promax",
-				credits = { grant_usd = 100, cycle_day = 31 },
+				credits = { cycle_day = 31 },
 			}),
 			account({ id = "z", label = "Główne", credits = { grant_usd = 0.01, cycle_day = 1, admin_key = "A0" } }),
 		},
@@ -233,18 +218,18 @@ t.test("settings: valid accounts expand paths, strip labels and default key name
 			codex_home = HOME .. "/codex-work",
 			codex_bin = HOME .. "/.local/bin/codex",
 			plan = "Pro 500",
-			credits = { grant_usd = 100, cycle_day = 31, key_name = "AI_LIMITS_OPENAI_ADMIN_KEY" },
+			credits = { cycle_day = 31, key_name = "AI_LIMITS_OPENAI_ADMIN_KEY" },
 		},
 		{
 			kind = "account",
 			id = "z",
 			vendor = "claude",
 			label = "Główne",
-			credits = { grant_usd = 0.01, cycle_day = 1, key_name = "A0" },
+			credits = { cycle_day = 1, key_name = "A0" },
 		},
 	})
 	t.eq(parsed.issues, {})
-	local claude = one(account({ credits = { grant_usd = 100000, cycle_day = 10 } }))
+	local claude = one(account({ credits = { cycle_day = 10 } }))
 	t.eq(claude.credits.key_name, "AI_LIMITS_ANTHROPIC_ADMIN_KEY")
 	t.eq(one(account({ id = "a" .. string.rep("b", 31) })).kind, "account")
 	t.eq(one(account({ label = string.rep("ł", 40) })).kind, "account")
@@ -277,19 +262,15 @@ t.test("settings: validation errors name the exact field", function()
 		{ account({ vendor = "codex", codex_bin = "relative" }), "codex_bin" },
 		{ account({ vendor = "claude", codex_bin = "/synthetic/codex" }), "codex_bin" },
 		{ account({ credits = "wrong" }), "credits" },
-		{ account({ credits = {} }), "credits.grant_usd" },
-		{ account({ credits = { grant_usd = 0, cycle_day = 10 } }), "credits.grant_usd" },
-		{ account({ credits = { grant_usd = 100001, cycle_day = 10 } }), "credits.grant_usd" },
-		{ account({ credits = { grant_usd = "100", cycle_day = 10 } }), "credits.grant_usd" },
-		{ account({ credits = { grant_usd = 100 } }), "credits.cycle_day" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 32 } }), "credits.cycle_day" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 0 } }), "credits.cycle_day" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 1.5 } }), "credits.cycle_day" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 10, admin_key = "bad" } }), "credits.admin_key" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 10, admin_key = "A" } }), "credits.admin_key" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 10, admin_key = string.rep("A", 65) } }), "credits.admin_key" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 10, admin_key = "BAD\n" } }), "credits.admin_key" },
-		{ account({ credits = { grant_usd = 100, cycle_day = 10, extra = true } }), "credits.extra" },
+		{ account({ credits = {} }), "credits.cycle_day" },
+		{ account({ credits = { cycle_day = 32 } }), "credits.cycle_day" },
+		{ account({ credits = { cycle_day = 0 } }), "credits.cycle_day" },
+		{ account({ credits = { cycle_day = 1.5 } }), "credits.cycle_day" },
+		{ account({ credits = { cycle_day = 10, admin_key = "bad" } }), "credits.admin_key" },
+		{ account({ credits = { cycle_day = 10, admin_key = "A" } }), "credits.admin_key" },
+		{ account({ credits = { cycle_day = 10, admin_key = string.rep("A", 65) } }), "credits.admin_key" },
+		{ account({ credits = { cycle_day = 10, admin_key = "BAD\n" } }), "credits.admin_key" },
+		{ account({ credits = { cycle_day = 10, extra = true } }), "credits.extra" },
 	}
 	for index, case in cases do
 		local entry = one(case[1])

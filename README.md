@@ -28,7 +28,7 @@ that account. Hover for reset times, or click to open the panel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
-  <img src="docs/screenshots/overview.webp" alt="AI Limits in Tern: two subscription cards with percentages left, reset times, and usage charts">
+  <img src="docs/screenshots/overview.webp" alt="AI Limits in Tern: subscription limits and reset times, API spend, and the OpenRouter balance">
 </picture>
 
 *Sample data.*
@@ -37,7 +37,7 @@ that account. Hover for reset times, or click to open the panel.
 
 - [Update the plugin, set up automatic Claude updates, or add more accounts](docs/setup.md)
 - [Use the widgets and panel, or troubleshoot a reading](docs/using-ai-limits.md)
-- [Estimate API credits or show your OpenRouter balance](docs/api-credits.md)
+- [See API spend and find your provider's balance](docs/api-credits.md)
 
 ## Permissions & privacy
 

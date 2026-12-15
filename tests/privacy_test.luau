@@ -88,6 +88,9 @@ t.test("privacy: whitelists filter outer and nested data without touching the in
 				state = "ok",
 				provider = "anthropic",
 				grant_usd = 100.0,
+				remaining_usd = 42.0,
+				over_grant = false,
+				spent_usd = 58.0,
 				secret = "private-token",
 				windows = {},
 			},
@@ -106,7 +109,7 @@ t.test("privacy: whitelists filter outer and nested data without touching the in
 		windows = { { kind = "week", used_pct = 12.0 } },
 		codex_credits = { balance = 2.0, unlimited = false },
 	})
-	t.eq(loaded.sources["claude:credits"], { vendor = "claude", state = "ok", provider = "anthropic", grant_usd = 100.0 })
+	t.eq(loaded.sources["claude:credits"], { vendor = "claude", state = "ok", provider = "anthropic", spent_usd = 58.0 })
 	t.eq(loaded.sources.openrouter, { vendor = "openrouter", state = "ok", balance_usd = 5.0 })
 	t.eq(raw.sources["claude:limits"].token, "private-token", "input untouched")
 	t.eq(raw.sources["claude:limits"].windows[1].token, "private-token", "input untouched")

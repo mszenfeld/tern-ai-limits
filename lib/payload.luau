@@ -26,10 +26,7 @@ local CREDIT_DATA_FIELDS = {
 	"provider",
 	"key_name",
 	"key_service",
-	"grant_usd",
 	"spent_usd",
-	"remaining_usd",
-	"over_grant",
 	"cycle_start",
 	"cycle_end",
 	"data_as_of",
@@ -122,9 +119,7 @@ local function credits(spec: AccountSpec, record: Row?): Row
 		end
 		out.provider = provider
 	end
-	for _, key in { "grant_usd", "spent_usd", "remaining_usd" } do
-		out[key] = money(out[key])
-	end
+	out.spent_usd = money(out.spent_usd)
 	for _, key in { "cycle_start", "cycle_end", "data_as_of" } do
 		out[key] = timestamp(out[key])
 	end
@@ -151,7 +146,6 @@ local SUMMARY_WINDOW_FIELDS = { "kind", "model", "seconds", "remaining_pct", "re
 local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 	local windows: { Row } = {}
 	local valid: { Row } = {}
-	local credit_accounts: { Row } = {}
 	for _, account in accounts do
 		if account.credits == nil then
 			continue
@@ -169,9 +163,6 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 				end
 				table.insert(windows, entry)
 			end
-		end
-		if account.credits.state == "ok" and not util.has_elapsed(account.credits.cycle_end, now) then
-			table.insert(credit_accounts, account)
 		end
 	end
 
@@ -205,33 +196,6 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 		next_reset = copy
 	end
 
-	local credit_summary: Row? = nil
-	if #credit_accounts > 0 then
-		local remaining, grant = 0, 0
-		local valid_until: string? = nil
-		local parts: { Row } = {}
-		for _, account in credit_accounts do
-			remaining += account.credits.remaining_usd or 0
-			grant += account.credits.grant_usd or 0
-			local cycle_end = account.credits.cycle_end
-			if type(cycle_end) == "string" and (valid_until == nil or cycle_end < valid_until) then
-				valid_until = cycle_end
-			end
-			table.insert(parts, {
-				account_id = account.id,
-				vendor = account.vendor,
-				label = account.label,
-				remaining_usd = account.credits.remaining_usd,
-			})
-		end
-		credit_summary = {
-			remaining_usd = util.round(remaining, 2),
-			grant_usd = util.round(grant, 2),
-			valid_until = valid_until,
-			parts = parts,
-		}
-	end
-
 	local openrouter_usd = nil
 	for _, balance in balances do
 		if balance.state == "ok" then
@@ -252,7 +216,6 @@ local function summary(accounts: { Row }, balances: { Row }, now: number): Row
 	return {
 		tightest = tightest,
 		next_reset = next_reset,
-		credits = credit_summary,
 		openrouter_usd = openrouter_usd,
 		accounts = #valid,
 		providers = provider_count,

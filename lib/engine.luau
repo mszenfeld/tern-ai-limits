@@ -88,7 +88,6 @@ local function binding(deps: Deps, job: Job, settings: Settings): string
 		if job.kind == "costs" then
 			local configured = spec.credits
 			if configured ~= nil then
-				table.insert(parts, tostring(configured.grant_usd))
 				table.insert(parts, tostring(configured.cycle_day))
 				table.insert(parts, configured.key_name)
 				for _, part in secrets.argv(configured.key_name, configured.keychain) do

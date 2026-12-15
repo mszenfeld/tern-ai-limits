@@ -51,6 +51,11 @@ local ui = {
 		assert(type(text) == "string", "span: text must be a string")
 		return { t = text, s = style }
 	end,
+	link = function(text: string, href: string, style: string?)
+		assert(type(text) == "string", "link: text must be a string")
+		assert(string.match(href, "^https://[%w.-]+/") ~= nil, "link: href must be an https URL with a host")
+		return { t = text, s = style, href = href }
+	end,
 	text = function(spans)
 		return node("text", { spans = spans })
 	end,
@@ -160,6 +165,24 @@ local function id_of(tree: any, key: string, root: string?): string?
 	return nil
 end
 
+local CLAUDE_BILLING = "https://platform.claude.com/spending/billing"
+local OPENAI_BILLING = "https://platform.openai.com/settings/organization/billing/credit-grants"
+
+-- Every link target in a node tree or widget card, in no set order.
+local function hrefs(value: any, out: { string }?): { string }
+	local found = out or {}
+	if type(value) == "table" then
+		for k, v in value do
+			if k == "href" then
+				table.insert(found, v)
+			else
+				hrefs(v, found)
+			end
+		end
+	end
+	return found
+end
+
 local function utc(ts: number): { [string]: any }
 	return os.date("!*t", ts) :: any
 end
@@ -209,9 +232,6 @@ t.test("view: overview of the golden payload", function()
 		"Tightest limit",
 		"11%",
 		"Claude · Main · Week",
-		"≈ $142.00",
-		"of $400.00",
-		"Claude $142.00 · Codex $0.00",
 		"$9.60",
 		"Next reset",
 		"in 2 d 4 h",
@@ -222,9 +242,12 @@ t.test("view: overview of the golden payload", function()
 		"Wed, Nov 4 · 17:59",
 		"Runs out in ~14 h",
 		"Runs out in ~3 d 20 h",
-		"≈ $142.00 of $200.00",
-		"expires Nov 10 · in 7 d 10 h",
-		"$0 left, further spend uses purchased credits",
+		"API spend",
+		"$58.00",
+		"organization total since Oct 10",
+		"$237.00",
+		"organization total since Oct 28",
+		"View API balance",
 		"No usage windows reported for this login.",
 		"2 resets banked",
 		"Invalid account entry (vendor).",
@@ -233,16 +256,18 @@ t.test("view: overview of the golden payload", function()
 	end
 	t.falsy(contains(out, "/Users/"), "no paths")
 	t.falsy(contains(out, "/home/"), "no paths")
+	t.falsy(contains(out, "≈"), "no estimates")
+	t.falsy(contains(out, "API credits"), "spend is not called credits")
 	local tabs = find_key(out.main, "tabs")
 	t.eq(tabs.k, "tabs")
 	t.eq(tabs.p.active, "overview")
 	local stats = find_key(out.main, "stats")
 	t.eq(stats.k, "stats")
 	t.eq(stats.p.role, "ai-limits.stats")
-	t.eq(#stats.p.items, 4)
+	t.eq(#stats.p.items, 3)
 	t.eq(stats.p.items[2], { label = "Next reset", value = "in 2 d 4 h", title = "Wed 17:59 · Claude · Week" })
-	t.eq(stats.p.items[4].label, "OpenRouter")
-	t.eq(stats.p.items[4].value, "$9.60")
+	t.eq(stats.p.items[3].label, "OpenRouter")
+	t.eq(stats.p.items[3].value, "$9.60")
 	t.eq(find_key(out.main, "view").k, "col")
 	t.eq(out.dock.k, "col", "dock root is a container")
 	t.truthy(contains(out.dock, "views") and contains(out.dock, "refresh") and contains(out.dock, "close"), "legend")
@@ -259,7 +284,9 @@ t.test("view: overview of the golden payload", function()
 	t.eq(balance.p.icon, "provider:openrouter")
 	t.eq(balance.p.meta, "pay-as-you-go")
 	t.truthy(contains(balance, "$9.60"), "the amount")
-	t.falsy(contains(find_key(out.main, "claude-ent"), "API credits"), "credits that are not configured stay off the card")
+	local ent = find_key(out.main, "claude-ent")
+	t.eq(find_key(ent, "spend"), nil, "spend that is not set up stays off the card")
+	t.eq(find_key(ent, "balance-link").p.spans, { { t = "View API balance", href = CLAUDE_BILLING } }, "its link stays")
 	t.eq(#tabs.p.items, 2, "the charts and limits share Overview")
 	t.eq(tabs.p.items[2].label, { { t = "Details " }, { t = "5", s = "warning" } }, "attention count")
 	local refresh = find_key(out.main, "refresh")
@@ -301,8 +328,7 @@ t.test("view: meters mark even pace and show reset facts and warnings without un
 	local expanded = view.render(payload, { tab = "overview", show_reset_details = true }, fmt(payload), { refreshing = false })
 	t.eq(find_key(find_key(expanded.main, "claude"), "reset-details").p.collapsed, false)
 
-	local credits = find_key(find_key(claude, "credits"), "bar")
-	t.eq(credits.p.marks[1].title, "Even pace: 24% left by now", "the credit cycle's tick")
+	t.eq(find_key(find_key(claude, "spend"), "bar"), nil, "API spend has no meter and no pace tick")
 	local session = find_key(claude, "session")
 	t.eq(find_key(session, "bar"), nil, "no session: no bar and no tick")
 	t.eq(find_key(session, "reset"), nil, "no session: no reset facts")
@@ -427,7 +453,9 @@ t.test("view: details lists every source in a table beside the selected one's ca
 			next = { { t = "in 5 min", s = "muted" } },
 		},
 	})
-	t.eq(tbl.p.rows[2].cells.next, { { t = "in 30 min", s = "muted" } }, "credits follow the costs interval")
+	t.eq(tbl.p.rows[2].id, "claude:credits")
+	t.eq(tbl.p.rows[2].cells.item, { text = "Claude · Main · API spend", icon = "provider-anthropic" })
+	t.eq(tbl.p.rows[2].cells.next, { { t = "in 30 min", s = "muted" } }, "spend follows the costs interval")
 	t.eq(tbl.p.rows[11].id, "broken:limits")
 	t.eq(tbl.p.rows[11].cells.item, { text = "Invalid account · broken · Limits", icon = "warn" })
 	t.eq(tbl.p.rows[11].cells.next, { { t = "", s = "muted" } }, "an invalid account is never read")
@@ -460,19 +488,43 @@ end)
 t.test("view: the card of each kind of source", function()
 	local payload = golden()
 	local credits = find_key(details(payload, "claude:credits").main, "detail")
-	t.eq(credits.p.head, "Claude · Main · API credits")
+	t.eq(credits.p.head, "Claude · Main · API spend")
 	t.eq(find_key(credits, "facts").p.items, {
 		{
 			"Reads",
-			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · grant − spend since cycle start",
+			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · organization spend since the cycle began",
 		},
 		{ "Last successful read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },
-		{ "Billing cycle", "Oct 10 – Nov 10" },
-		{ "Spent", { { t = "$58.00", s = "mono" }, { t = " of $200.00", s = "muted" } } },
+		{ "Reporting cycle", "Oct 10 – Nov 10" },
+		{ "Spent", { { t = "$58.00", s = "mono" } } },
 		{ "Costs up to", { { t = "10:00", s = "mono" }, { t = " · 3 h ago", s = "muted" } } },
+		{ "API balance", { { t = "View API balance", href = CLAUDE_BILLING }, { t = " · Claude Console", s = "muted" } } },
 	})
 	t.eq(find_key(credits, "hint"), nil, "a working source has no hint")
+	t.eq(find_key(credits, "freshness"), nil, "a current reading needs no note")
+
+	local openai = find_key(find_key(details(payload, "codex:credits").main, "detail"), "facts").p.items
+	t.eq(openai[1], { "Reads", "OpenAI Costs API (Admin key AI_LIMITS_OPENAI_ADMIN_KEY) · organization spend since the cycle began" })
+	t.eq(openai[4], { "Reporting cycle", "Oct 28 – Nov 28" })
+	t.eq(openai[5], { "Spent", { { t = "$237.00", s = "mono" } } })
+	t.eq(openai[6], { "API balance", { { t = "View API balance", href = OPENAI_BILLING }, { t = " · OpenAI Platform", s = "muted" } } })
+	t.eq(#openai, 6, "no upstream data time reported, none shown")
+
+	local unset = find_key(details(payload, "claude-ent:credits").main, "detail")
+	t.eq(unset.p.head, "Claude · Enterprise · API spend")
+	t.eq(find_key(unset, "facts").p.items, {
+		{ "Reads", "Anthropic Usage and Cost Analytics API · organization spend since the cycle began" },
+		{ "Last successful read", { { t = "not yet", s = "muted" } } },
+		{ "Last try", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
+		{ "Checks", "every 30 min · next in 30 min" },
+		{ "API balance", { { t = "View API balance", href = CLAUDE_BILLING }, { t = " · Claude Console", s = "muted" } } },
+	}, "the balance link does not need spend set up")
+	t.eq(
+		find_key(unset, "hint").p.spans,
+		{ { t = "Add a credits block to this account to show its organization's API spend.", s = "muted" } }
+	)
+	t.eq(hrefs(find_key(details(payload, "claude:limits").main, "detail")), {}, "limits sources have no balance link")
 
 	local limits = find_key(details(payload, "claude:limits").main, "detail")
 	local codex = find_key(details(payload, "codex:limits").main, "detail")
@@ -575,20 +627,29 @@ t.test("view: loading, empty and settings states", function()
 	t.truthy(contains(storage.main, format.text.hint.storage_error), "storage hint")
 end)
 
-t.test("view: duplicate ids, a zero grant and odd values render", function()
+t.test("view: duplicate ids, zero spend and odd values render", function()
 	local payload = golden()
 	local twin = deep_copy(payload.accounts[1])
 	twin.label = "Twin"
 	table.insert(payload.accounts, twin)
-	payload.accounts[1].credits.grant_usd = 0
+	payload.accounts[1].credits.spent_usd = 0
 	payload.accounts[1].limits.windows[1].remaining_pct = 26.5
 	local out = render(payload, "overview")
 	t.truthy(find_key(out.main, "claude_2") ~= nil, "second claude card keyed apart")
 	t.truthy(contains(out.main, "27% left"), "R11 whole percent")
-	local credits = find_key(find_key(out.main, "claude"), "credits")
-	t.eq(find_key(credits, "bar"), nil, "no bar without a positive grant")
-	t.truthy(contains(credits, "≈ $142.00 of $0.00"), "amounts still shown")
-	render(payload, "details")
+	local spend = find_key(find_key(out.main, "claude"), "spend")
+	t.eq(find_key(spend, "value").p.spans, { { t = "$0.00", s = "mono" } }, "zero spend is an amount, shown as current")
+	t.eq(find_key(spend, "period").p.spans, { { t = "organization total since Oct 10", s = "muted" } })
+	t.eq(find_key(spend, "bar"), nil)
+	t.truthy(contains(find_key(find_key(out.main, "claude_2"), "spend"), "$58.00"), "the twin keeps its own amount")
+	t.eq(find_key(find_key(details(payload, "claude:credits").main, "detail"), "facts").p.items[5], {
+		"Spent",
+		{ { t = "$0.00", s = "mono" } },
+	})
+	t.eq(widgets.view(payload, "claude", fmt(payload)).card[3], {
+		label = "API spend",
+		text = "$0.00 · organization total since Oct 10",
+	})
 end)
 
 t.test("view: Overview lists the accounts in order, then the balance", function()
@@ -679,29 +740,39 @@ t.test("view: preview shows only the selected account or balance with its chart"
 	end
 end)
 
-t.test("view: the credits tile says why there is no estimate", function()
+t.test("view: API spend stays per account, never summed", function()
 	local payload = golden()
-	payload.summary.credits = nil
-	local tile = find_key(render(payload, "overview").main, "stats").p.items[3]
-	t.eq(tile.label, "API credits")
-	t.eq(tile.value, "—")
-	t.eq(tile.tone, "warning")
-	t.truthy(contains(tile.title, "1 Admin key missing"))
+	-- Two accounts with keys of one organization report the same total.
+	payload.accounts[2].credits = deep_copy(payload.accounts[1].credits)
+	local out = render(payload, "overview")
+	local stats = find_key(out.main, "stats")
+	local labels = {}
+	for _, item in stats.p.items do
+		table.insert(labels, item.label)
+	end
+	t.eq(labels, { "Tightest limit", "Next reset", "OpenRouter" }, "no spend tile")
+	t.falsy(contains(stats, "$58.00") or contains(stats, "spend"), "the strip names no spend")
+	t.eq(hrefs(stats), {}, "and links no balance")
+	for _, key in { "claude", "claude-work" } do
+		local spend = find_key(find_key(out.main, key), "spend")
+		t.eq(find_key(spend, "value").p.spans, { { t = "$58.00", s = "mono" } }, key)
+	end
+	for _, total in { "$116.00", "$295.00", "$353.00" } do
+		t.falsy(contains(out, total), "no sum across accounts: " .. total)
+	end
 	for _, account in payload.accounts do
 		if type(account.credits) == "table" then
-			account.credits.state = "not-configured"
+			account.credits = { state = "not-configured", provider = account.credits.provider }
 		end
 	end
-	local items = find_key(render(payload, "overview").main, "stats").p.items
-	t.eq(#items, 3, "no credits configured: no credits tile")
-	t.eq(items[3].label, "OpenRouter")
+	t.eq(#find_key(render(payload, "overview").main, "stats").p.items, 3, "the strip is the same without spend")
 end)
 
 t.test("view: OpenRouter shows before its key is stored, unless turned off", function()
 	local payload = golden()
 	payload.balances = {}
 	local out = render(payload, "overview")
-	local tile = find_key(out.main, "stats").p.items[4]
+	local tile = find_key(out.main, "stats").p.items[3]
 	t.eq(tile.label, "OpenRouter")
 	t.eq(tile.value, "—")
 	t.eq(tile.title, "not configured\n" .. format.text.hint.openrouter_key_missing)
@@ -716,7 +787,7 @@ t.test("view: OpenRouter shows before its key is stored, unless turned off", fun
 
 	local off = render(payload, "overview", false, false)
 	t.eq(find_key(off.main, "openrouter"), nil, "openrouter = false hides the card")
-	t.eq(#find_key(off.main, "stats").p.items, 3, "and the tile")
+	t.eq(#find_key(off.main, "stats").p.items, 2, "and the tile")
 	t.eq(#find_key(render(payload, "details", false, false).main, "sources").p.rows, 12, "and the Details row")
 
 	local h = history.empty()
@@ -778,20 +849,26 @@ t.test("widgets: hover card rows", function()
 	t.eq(card[1], { label = "5-hour session", text = "no session", tone = "muted" })
 	t.eq(card[2], { label = "Week", text = "11% left · resets Wed 17:59", tone = "error" })
 	t.eq(card[3], { label = "Week · Model A", text = "99% left · resets Wed 17:59" }, "a healthy window is not colored")
-	t.eq(card[4], { label = "API credits", text = "≈ $142.00 of $200.00 · expires Nov 10" })
-	t.eq(card[5], {
+	t.eq(card[4], { label = "API spend", text = "$58.00 · organization total since Oct 10" }, "an amount, not a share")
+	t.eq(card[5], { label = "Claude Console", text = "View API balance", href = CLAUDE_BILLING })
+	t.eq(card[6], {
 		id = "refresh",
 		label = "Updated",
 		text = "0 s ago",
 		actions = { { id = "refresh", label = "Refresh" } },
 	})
-	t.eq(#card, 5)
+	t.eq(#card, 6)
 	local work = widgets.view(payload, "claude-work", f).card
-	t.eq(work[1], { label = "API credits", text = "no credentials", tone = "warn" }, "the state, short enough to fit")
-	t.eq(work[2], { label = "Status", text = "not configured", tone = "warn" })
-	t.eq(work[3].id, "refresh")
+	t.eq(work[1], { label = "API spend", text = "no credentials", tone = "warn" }, "the state, short enough to fit")
+	t.eq(work[2], { label = "Claude Console", text = "View API balance", href = CLAUDE_BILLING })
+	t.eq(work[3], { label = "Status", text = "not configured", tone = "warn" })
+	t.eq(work[4].id, "refresh")
 	local ent = widgets.view(payload, "claude-ent", f).card
-	t.eq(#ent, 1, "not-configured credits and ok limits add no rows")
+	t.eq(#ent, 2, "spend that is not set up and ok limits add no rows")
+	t.eq(ent[1], { label = "Claude Console", text = "View API balance", href = CLAUDE_BILLING }, "the link stays")
+	local codex = widgets.view(payload, "codex", f).card
+	t.eq(codex[#codex - 2], { label = "API spend", text = "$237.00 · organization total since Oct 28" })
+	t.eq(codex[#codex - 1], { label = "OpenAI Platform", text = "View API balance", href = OPENAI_BILLING })
 end)
 
 t.test("widgets: Updated follows this account's limits, not the latest attempt or another source", function()
@@ -921,30 +998,33 @@ t.test("freshness: elapsed windows and credit cycles are historical only", funct
 	account.limits.windows[1].reset_at = payload.generated_at
 	account.limits.windows[2].reset_at = "2026-11-02T13:48:00Z"
 	account.credits.cycle_end = payload.generated_at
-	payload.summary.credits.valid_until = payload.generated_at
 
 	local f = fmt(payload)
 	local out = render(payload, "overview")
 	local card = find_key(out.main, "claude")
-	local credits_tile = find_key(out.main, "stats").p.items[3]
-	t.eq(credits_tile.value, "—", "an aggregate can age out between payload builds")
-	t.truthy(contains(credits_tile.title, "Waiting for a fresh credit reading"))
 	t.truthy(contains(card, "Waiting for a fresh usage reading"))
 	t.eq(find_key(find_key(card, "w2"), "bar"), nil)
-	local credits = find_key(card, "credits")
-	t.truthy(contains(credits, "Last reading: ≈ $142.00 of $200.00"))
-	t.truthy(contains(credits, "cycle ended Nov 2"))
-	t.eq(find_key(credits, "bar"), nil)
+	local spend = find_key(card, "spend")
+	t.eq(find_key(spend, "value").p.spans, { { t = "Last reading: $58.00", s = "mono muted" } })
+	t.eq(find_key(spend, "period").p.spans, { { t = "organization total Oct 10 – Nov 2 · cycle ended", s = "muted" } })
+	t.eq(find_key(spend, "bar"), nil)
 	t.falsy(contains(card, "in 0 min"))
 
 	local widget = widgets.view(payload, "claude", f)
 	t.eq(widget.value, nil)
 	t.eq(widget.tone, "muted")
 	t.truthy(contains(widget.text, "Waiting for a fresh usage reading"))
-	t.eq(widget.card[4], { label = "API credits", text = "Last reading: ≈ $142.00 of $200.00 · cycle ended Nov 2", tone = "muted" })
+	t.eq(widget.card[4], {
+		label = "API spend",
+		text = "Last reading: $58.00 · organization total Oct 10 – Nov 2 · cycle ended",
+		tone = "muted",
+	})
 	local credit_details = find_key(details(payload, "claude:credits").main, "detail")
-	t.truthy(contains(credit_details, "Last reading: $58.00"))
-	t.truthy(contains(credit_details, "cycle ended Nov 2"))
+	t.eq(find_key(credit_details, "facts").p.items[5], { "Spent", { { t = "Last reading: $58.00", s = "mono" } } })
+	t.eq(
+		find_key(credit_details, "freshness").p.spans,
+		{ { t = "This reading is from the reporting cycle that ended Nov 2.", s = "muted" } }
+	)
 end)
 
 t.test("freshness: failed reads keep historical numbers without meters or projections", function()
@@ -957,7 +1037,7 @@ t.test("freshness: failed reads keep historical numbers without meters or projec
 	account.limits.state, account.limits.reason = "error", "network"
 	account.limits.fetched_at = "2026-11-02T13:42:00Z"
 	account.credits.state = "timeout"
-	account.credits.remaining_usd = 0
+	account.credits.spent_usd = 0
 	payload.balances[1].state, payload.balances[1].reason = "error", "network"
 
 	local out = render(payload, "overview", false, nil, h)
@@ -968,7 +1048,10 @@ t.test("freshness: failed reads keep historical numbers without meters or projec
 	t.eq(find_key(card, "countdown"), nil)
 	t.eq(find_key(card, "trend"), nil)
 	t.eq(find_key(card, "reset-details"), nil)
-	t.falsy(contains(card, "further spend uses purchased credits"))
+	local spend = find_key(card, "spend")
+	t.eq(find_key(spend, "value").p.spans, { { t = "Last reading: $0.00", s = "mono muted" } }, "a kept zero")
+	t.eq(find_key(card, "spend-status").p.spans, { { t = "timed out", s = "warning" } })
+	t.eq(find_key(card, "spend-hint").p.spans, { { t = format.text.hint.timeout, s = "muted" } })
 	local balance = find_key(out.main, "openrouter")
 	t.truthy(contains(balance, "Last reading: $9.60"))
 	t.eq(find_key(balance, "trend"), nil)
@@ -978,7 +1061,12 @@ t.test("freshness: failed reads keep historical numbers without meters or projec
 	t.eq(widget.text, "Main · error")
 	t.eq(widget.value, nil)
 	t.eq(widget.card[1], { label = "Week", text = "Last reading: 11% left · Reset at: Wed 17:59", tone = "muted" })
-	t.eq(widget.card[3], { label = "API credits", text = "Last reading: ≈ $0.00 of $200.00 · timed out", tone = "muted" })
+	t.eq(widget.card[3], {
+		label = "API spend",
+		text = "Last reading: $0.00 · organization total since Oct 10 · timed out",
+		tone = "muted",
+	})
+	t.eq(widget.card[4].href, CLAUDE_BILLING, "a failed read keeps the link")
 	t.eq(widget.card[#widget.card].text, "7 min ago")
 	local detail = find_key(details(payload, "claude:limits").main, "detail")
 	t.truthy(contains(detail, "Values are from the last successful read."))
@@ -996,15 +1084,132 @@ t.test("widgets: the card keeps 32 rows, Refresh last, texts cut at 200", functi
 	local card = widgets.view(payload, "claude", f).card
 	t.eq(#card, 32)
 	t.eq(card[32].id, "refresh")
-	t.eq(card[31].label, "API credits")
-	t.eq(card[30].text, "… 12 more windows: open the panel")
+	t.eq(card[31].href, CLAUDE_BILLING, "the balance link keeps its row")
+	t.eq(card[30].label, "API spend")
+	t.eq(card[29].text, "… 13 more windows: open the panel")
 	t.eq(card[1].label, "5-hour session")
 	for i, row in card do
 		t.truthy((utf8.len(row.text) or 0) <= 200, "text " .. i)
 		t.truthy(row.label == nil or (utf8.len(row.label) or 0) <= 200, "label " .. i)
 	end
-	payload.accounts[1].limits.windows = { table.unpack(windows, 1, 29) }
+	payload.accounts[1].limits.windows = { table.unpack(windows, 1, 28) }
 	card = widgets.view(payload, "claude", f).card
-	t.eq(#card, 32, "29 windows fit exactly")
-	t.eq(card[30].label ~= nil and string.sub(card[30].label, 1, 11), "29 h window", "the 29th window takes the last slot")
+	t.eq(#card, 32, "28 windows fit exactly")
+	t.eq(card[29].label ~= nil and string.sub(card[29].label, 1, 11), "28 h window", "the 28th window takes the last slot")
+end)
+
+t.test("view: every valid account links its own provider's API balance page", function()
+	local payload = golden()
+	local f = fmt(payload)
+	local expected = {
+		claude = CLAUDE_BILLING,
+		["claude-work"] = CLAUDE_BILLING,
+		["claude-ent"] = CLAUDE_BILLING,
+		["claude-alt"] = CLAUDE_BILLING,
+		codex = OPENAI_BILLING,
+	}
+	local out = render(payload, "overview")
+	for key, url in expected do
+		local site = if url == CLAUDE_BILLING then "Claude Console" else "OpenAI Platform"
+		local card = find_key(out.main, key)
+		local link = find_key(card, "balance-link")
+		t.eq(link.p.spans, { { t = "View API balance", href = url } }, key)
+		t.eq(link.p.title, "Opens " .. site .. " billing", key)
+		t.eq(hrefs(card), { url }, key .. ": one link, its own")
+		local rows = {}
+		for _, row in widgets.view(payload, key, f).card do
+			if row.href ~= nil then
+				table.insert(rows, row)
+			end
+		end
+		t.eq(rows, { { label = site, text = "View API balance", href = url } }, key .. " widget")
+	end
+	t.eq(hrefs(find_key(out.main, "broken")), {}, "an invalid account has no provider to link")
+	t.eq(hrefs(find_key(out.main, "openrouter")), {}, "OpenRouter shows its balance itself")
+	t.eq(#hrefs(out), 5, "one link per valid account, accounts of one provider included")
+
+	-- Labels, key names and Keychain items never reach a link.
+	local surfaces = {}
+	for _, account in payload.accounts do
+		if type(account.credits) == "table" then
+			account.label = "org-0123"
+			account.credits.key_name = "AI_LIMITS_PRIVATE_KEY"
+			account.credits.key_service = "api/private-item"
+			table.insert(surfaces, widgets.view(payload, account.id, f))
+			table.insert(surfaces, details(payload, account.id .. ":credits"))
+		end
+	end
+	table.insert(surfaces, render(payload, "overview"))
+	local targets = hrefs(surfaces)
+	t.eq(#targets, 15, "panel, widget and Details of each valid account")
+	for _, url in targets do
+		t.truthy(url == CLAUDE_BILLING or url == OPENAI_BILLING, url)
+	end
+end)
+
+t.test("view: failed API spend reads say so, keep the link and have no meter", function()
+	local payload = golden()
+	local f = fmt(payload)
+	local work = find_key(find_key(render(payload, "overview").main, "claude-work"), "api")
+	t.eq(find_key(work, "value").p.spans, { { t = "no credentials", s = "warning" } })
+	t.eq(find_key(work, "period"), nil, "no reading, no cycle")
+	t.eq(find_key(work, "spend-hint").p.spans, {
+		{ t = 'Store AI_LIMITS_WORK_ADMIN_KEY: run "AI Limits: Store API key…" in the palette.', s = "muted" },
+	})
+	t.eq(hrefs(work), { CLAUDE_BILLING })
+
+	payload.accounts[1].credits = {
+		state = "error",
+		reason = "key-rejected",
+		http_status = 401,
+		attempted_at = payload.generated_at,
+		provider = "anthropic",
+		key_name = "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
+		cycle_start = "2026-10-10T00:00:00Z",
+		cycle_end = "2026-11-10T00:00:00Z",
+	}
+	local rejected = find_key(find_key(render(payload, "overview").main, "claude"), "api")
+	t.eq(find_key(rejected, "value").p.spans, { { t = "error", s = "error" } })
+	t.falsy(contains(rejected, "$"), "no amount before a reading")
+	t.eq(find_key(rejected, "spend-status"), nil, "the value already names the state")
+	t.eq(find_key(rejected, "spend-hint").p.spans, {
+		{ t = "Key rejected (HTTP 401). For OpenRouter use a Management key.", s = "muted" },
+	})
+	t.eq(find_key(rejected, "bar"), nil)
+	t.eq(hrefs(rejected), { CLAUDE_BILLING })
+	t.eq(widgets.view(payload, "claude", f).card[3], { label = "API spend", text = "error", tone = "error" })
+
+	-- A failed refresh after the cycle ended keeps the old cycle's total.
+	payload.accounts[1].credits = deep_copy(golden().accounts[1].credits)
+	payload.accounts[1].credits.state = "timeout"
+	payload.accounts[1].credits.cycle_end = payload.generated_at
+	local kept = find_key(find_key(render(payload, "overview").main, "claude"), "api")
+	t.eq(find_key(kept, "value").p.spans, { { t = "Last reading: $58.00", s = "mono muted" } })
+	t.eq(find_key(kept, "period").p.spans, { { t = "organization total Oct 10 – Nov 2 · cycle ended", s = "muted" } })
+	t.eq(find_key(kept, "spend-status").p.spans, { { t = "timed out", s = "warning" } })
+	t.eq(widgets.view(payload, "claude", f).card[3], {
+		label = "API spend",
+		text = "Last reading: $58.00 · organization total Oct 10 – Nov 2 · cycle ended · timed out",
+		tone = "muted",
+	})
+end)
+
+t.test("view: the API block stays apart from Codex subscription credits", function()
+	local payload = golden()
+	payload.accounts[5].limits.codex_credits = { balance = 12, unlimited = false }
+	local card = find_key(render(payload, "overview").main, "codex")
+	local function index(key: string): number
+		return table.find(card.c, find_key(card, key)) or 0
+	end
+	t.truthy(
+		index("codex-credits") > 0 and index("codex-credits") < index("banked") and index("banked") < index("api"),
+		"subscription facts first, then the API block"
+	)
+	t.eq(find_key(card, "codex-credits").p.spans, { { t = "Codex credits: 12", s = "muted" } })
+	local api = find_key(card, "api")
+	t.falsy(contains(api, "Codex credits") or contains(api, "banked"), "nothing of the subscription in it")
+	t.eq(find_key(api, "value").p.spans, { { t = "$237.00", s = "mono" } })
+	t.eq(find_key(api, "period").p.spans, { { t = "organization total since Oct 28", s = "muted" } })
+	t.eq(find_key(api, "balance-link").p.spans, { { t = "View API balance", href = OPENAI_BILLING } })
+	t.eq(find_key(card, "plan").p.text, "Pro 200", "the plan keeps its badge")
 end)

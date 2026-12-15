@@ -76,8 +76,9 @@ local function find(payload: Payload, id: string): any
 	return nil
 end
 
--- The hover card: the session and window rows, the API credits and the
--- limits status, then Updated with its Refresh button, at most 32 rows.
+-- The hover card: the session and window rows, the API spend and the link
+-- to the API balance, the limits status, then Updated with its Refresh
+-- button, at most 32 rows.
 local function card(account: any, limits: any, f: F, stale: boolean, waiting: boolean): { WidgetCardRow }
 	local windows = list(limits.windows)
 	local current_limits = freshness.current(limits.state, stale)
@@ -87,33 +88,34 @@ local function card(account: any, limits: any, f: F, stale: boolean, waiting: bo
 		session = row(T.window.session, if stale then T.last_reading(T.no_session) else T.no_session, "muted")
 	end
 
-	local credits_row: WidgetCardRow? = nil
+	-- The organization's API spend in the reporting cycle: an amount, never
+	-- a share of a grant; a reading kept from a failed refresh or an ended
+	-- cycle says so.
+	local spend: WidgetCardRow? = nil
 	local credits = account.credits
-	if type(credits) == "table" and credits.state ~= "not-configured" then
+	if credits.state ~= "not-configured" then
 		local state = format.state_text(credits, "credits", account.vendor)
-		local remaining, grant = util.finite(credits.remaining_usd), util.finite(credits.grant_usd)
-		if remaining ~= nil and grant ~= nil then
-			local elapsed = util.has_elapsed(credits.cycle_end, f.now)
-			local current = credits.state == "ok" and not elapsed
-			local text = T.credits.value(f.money(remaining), f.money(grant))
-			if not current then
-				text = T.last_reading(text)
+		local reading = f.spend(credits)
+		if reading ~= nil then
+			local text = reading.amount
+			if reading.period ~= nil then
+				text ..= " · " .. reading.period
 			end
-			if current or elapsed then
-				local cycle = f.cycle(credits.cycle_end)
-				if cycle ~= nil then
-					text ..= " · " .. (if elapsed then T.credits.ended(cycle) else T.credits.expires(cycle))
-				end
-			end
-			local level: format.Level = if current and grant > 0 then format.level(math.min(1, remaining / grant) * 100) else "muted"
 			if credits.state ~= "ok" then
 				text ..= " · " .. state.label
 			end
-			credits_row = row(T.credits.row, text, level)
+			local level: format.Level = if reading.current then "good" else "muted"
+			spend = row(T.spend.row, text, level)
 		else
-			credits_row = row(T.credits.row, state.label, state.level)
+			spend = row(T.spend.row, state.label, state.level)
 		end
 	end
+
+	-- The account's own link to its real balance, also without spend set up.
+	local link = format.api_balance(account.vendor)
+	local balance: WidgetCardRow? = if link ~= nil
+		then { label = link.site, text = T.spend.balance, href = link.url }
+		else nil
 
 	local status: WidgetCardRow? = nil
 	if waiting then
@@ -124,7 +126,11 @@ local function card(account: any, limits: any, f: F, stale: boolean, waiting: bo
 	end
 
 	local plan = if type(account.plan) == "string" then account.plan else nil
-	local fixed = (if session then 1 else 0) + (if credits_row then 1 else 0) + (if status then 1 else 0) + (if plan then 1 else 0)
+	local fixed = (if session then 1 else 0)
+		+ (if spend then 1 else 0)
+		+ (if balance then 1 else 0)
+		+ (if status then 1 else 0)
+		+ (if plan then 1 else 0)
 	local slots = MAX_ROWS - 1 - fixed
 	local rows: { WidgetCardRow } = {}
 	if plan ~= nil then
@@ -156,8 +162,11 @@ local function card(account: any, limits: any, f: F, stale: boolean, waiting: bo
 	if #windows > shown then
 		table.insert(rows, row(nil, T.widget.more(#windows - shown), "muted"))
 	end
-	if credits_row then
-		table.insert(rows, credits_row)
+	if spend then
+		table.insert(rows, spend)
+	end
+	if balance then
+		table.insert(rows, balance)
 	end
 	if status then
 		table.insert(rows, status)

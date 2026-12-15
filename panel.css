@@ -99,8 +99,7 @@
 	border-left: none;
 }
 
-/* On small windows use two summary columns instead of three and a lone
-   fourth tile. Below two tile minimums, let them form a single column. */
+/* On small windows use at most two summary columns. */
 @media (max-width: 700px) {
 	.sf-main[data-surface='plugin.ai-limits.panel'] .sf-stats[data-role='ai-limits.stats'] {
 		grid-template-columns: repeat(auto-fit, minmax(max(50%, min(130px, 100%)), 1fr));
@@ -130,7 +129,7 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* On short screens keep the reset values and credits in view. The reset
+/* On short screens keep the reset values and spend in view. The reset
    captions move to tooltips, and the dock already labels Esc. */
 @media (max-height: 820px) {
 	.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel']) > .tn-gl-foot {

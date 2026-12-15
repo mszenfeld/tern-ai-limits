@@ -115,7 +115,7 @@ tracks a regular Claude Code login, a separate work profile, and Codex:
 | `codex_home` | Codex profile directory. Defaults to `CODEX_HOME` or `~/.codex`. |
 | `codex_bin` | Optional path to the Codex executable. |
 | `plan` | Optional display label override. It doesn't change your limits. |
-| `credits` | Optional [API credit estimate](api-credits.md#estimate-monthly-api-credits). |
+| `credits` | Optional [API spend report](api-credits.md#show-api-spend). |
 
 Use an absolute path, `~`, or a path starting with `~/` for the profile
 directories. `codex_bin` accepts an absolute path or one starting with `~/`.
@@ -138,8 +138,8 @@ values in seconds from 60 to 86400. These are the defaults:
 }
 ```
 
-`windows` is for subscription limits, `costs` for API credit estimates, and
-`balance` for OpenRouter. AI Limits checks which sources are due every minute.
+`windows` is for subscription limits, `costs` for API spend, and `balance`
+for OpenRouter. AI Limits checks which sources are due every minute.
 Claude Code must write a new status line reading to get a new automatic value.
 
 If a setting isn't working, open **Details** in the panel to see the field

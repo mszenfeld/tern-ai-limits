@@ -100,9 +100,9 @@ t.test("engine: merge keeps successful data only through transient failures", fu
 	local credits_job = { key = "a:credits", kind = "costs", vendor = "claude" }
 	local configured = engine_mod.merge(credits_job :: any, nil, { state = "not-configured", data = { provider = "anthropic" } }, at)
 	t.eq(configured, { vendor = "claude", state = "not-configured", provider = "anthropic", attempted_at = at })
-	local unfetched = { vendor = "claude", state = "error", reason = "rate-limited", grant_usd = 200 }
-	local metadata = engine_mod.merge(credits_job :: any, unfetched, { state = "error", reason = "http", data = { grant_usd = 300 } }, at)
-	t.eq(metadata.grant_usd, 300, "no successful snapshot: the latest metadata wins")
+	local unfetched = { vendor = "claude", state = "error", reason = "rate-limited", cycle_start = iso(NOW - 86400) }
+	local metadata = engine_mod.merge(credits_job :: any, unfetched, { state = "error", reason = "http", data = { cycle_start = at } }, at)
+	t.eq(metadata.cycle_start, at, "no successful snapshot: the latest metadata wins")
 	t.eq(metadata.fetched_at, nil)
 end)
 
@@ -133,7 +133,7 @@ end)
 t.test("engine: Keychain failures for Admin keys pause automatic requests until a manual refresh", function()
 	for _, case in { { { status = 36 }, "no-credentials", "keychain-denied" }, { { timed_out = true }, "timeout", "keychain-timeout" } } do
 		local deps, store = setup({
-			accounts = { { id = "sample", vendor = "claude", credits = { grant_usd = 100, cycle_day = 1 } } },
+			accounts = { { id = "sample", vendor = "claude", credits = { cycle_day = 1 } } },
 			openrouter = false,
 		})
 		fake.on_run(deps, fake.secret_argv("AI_LIMITS_ANTHROPIC_ADMIN_KEY"), case[1])
@@ -245,7 +245,7 @@ t.test("engine: transient cost failures carry the previous data and fetch time",
 		local record = engine.cache.sources["claude:credits"]
 		t.eq(record.state, case[2], "case " .. index)
 		t.eq(record.fetched_at, previous.fetched_at, "case " .. index)
-		t.eq(record.remaining_usd, previous.remaining_usd, "case " .. index)
+		t.eq(record.spent_usd, previous.spent_usd, "case " .. index)
 		t.eq(record.attempted_at, iso(NOW + 31 * index), "case " .. index)
 	end
 end)
@@ -292,13 +292,13 @@ t.test("engine: old subscription bindings are discarded without polling unchange
 	local restarted = Engine.new(deps, sc.store)
 	t.eq(restarted.payload.accounts[1].limits.windows, {})
 	t.eq(restarted.payload.accounts[5].limits.windows, {})
-	t.eq(restarted.payload.accounts[1].credits.remaining_usd, 142)
+	t.eq(restarted.payload.accounts[1].credits.spent_usd, 58)
 	local requests = #deps.calls.http
 	restarted:refresh("due")
 	t.eq(#deps.calls.http, requests, "unchanged API costs and balance are not due")
 	t.eq(restarted.payload.accounts[1].limits.reason, "claude-statusline-missing")
 	t.eq(restarted.payload.accounts[5].limits.state, "not-logged-in")
-	t.eq(restarted.payload.accounts[1].credits.remaining_usd, 142)
+	t.eq(restarted.payload.accounts[1].credits.spent_usd, 58)
 end)
 
 t.test("engine: legacy readings without a binding never appear before or after a failed poll", function()
@@ -388,7 +388,7 @@ t.test("engine: a Keychain remap invalidates costs and the balance without rerea
 	engine:refresh("force")
 	t.eq(engine.payload.balances[1].balance_usd, 9.6)
 	local limits = engine.payload.accounts[1].limits
-	t.eq(engine.payload.accounts[1].credits.remaining_usd, 142)
+	t.eq(engine.payload.accounts[1].credits.spent_usd, 58)
 
 	sc.raw.keys = {
 		AI_LIMITS_ANTHROPIC_ADMIN_KEY = { service = "new-admin", account = "other" },
@@ -403,7 +403,7 @@ t.test("engine: a Keychain remap invalidates costs and the balance without rerea
 	engine:refresh("due")
 	t.eq(#deps.calls.http, count + 2)
 	t.eq(engine.payload.accounts[1].limits, limits)
-	t.eq(engine.payload.accounts[1].credits.remaining_usd, nil)
+	t.eq(engine.payload.accounts[1].credits.spent_usd, nil)
 	t.eq(engine.payload.accounts[1].credits.http_status, 502)
 	t.eq(engine.payload.balances[1].balance_usd, nil)
 	t.eq(engine.payload.balances[1].http_status, 429)
@@ -561,7 +561,7 @@ end)
 t.test("engine: a failing store keeps the cache in memory and reports storage-error", function()
 	local secret_path = "/home/test/secret/kv.json: denied"
 	local deps, store = setup({
-		accounts = { { id = "main", vendor = "claude", credits = { grant_usd = 100, cycle_day = 1 } } },
+		accounts = { { id = "main", vendor = "claude", credits = { cycle_day = 1 } } },
 		openrouter = false,
 	})
 	store.load_cache = function()
@@ -600,7 +600,7 @@ end)
 
 t.test("engine: unsaved state wins over an old stored snapshot until a save succeeds (R7)", function()
 	local deps, store = setup({
-		accounts = { { id = "main", vendor = "claude", credits = { grant_usd = 100, cycle_day = 1 } } },
+		accounts = { { id = "main", vendor = "claude", credits = { cycle_day = 1 } } },
 		openrouter = false,
 	})
 	local old = json.encode({
@@ -649,7 +649,7 @@ t.test("engine: a credits block added or removed makes the credits job due", fun
 	engine:refresh("force")
 	t.eq(engine.cache.sources["main:credits"].state, "not-configured")
 	fake.write_config(deps, {
-		accounts = { { id = "main", vendor = "claude", credits = { grant_usd = 100, cycle_day = 1 } } },
+		accounts = { { id = "main", vendor = "claude", credits = { cycle_day = 1 } } },
 		openrouter = false,
 	})
 	fake.set_now(deps, NOW + 60)

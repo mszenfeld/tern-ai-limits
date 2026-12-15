@@ -1,5 +1,5 @@
--- lib/pace.luau: how far a window or a credit cycle has run and where its
--- use leads at the same rate.
+-- lib/pace.luau: how far a window has run and where its use leads at the
+-- same rate.
 
 local t = require("./support/t")
 local format = require("../lib/format")
@@ -73,12 +73,4 @@ t.test("pace: a window without a length, reset or percentage has none", function
 	t.eq(pace.window({ kind = "week", used_pct = 10 }, NOW), nil)
 	t.eq(pace.window({ kind = "week", used_pct = 10, reset_at = "soon" }, NOW), nil)
 	t.eq(pace.window({ kind = "week", reset_at = WEEK_RESET }, NOW), nil)
-end)
-
-t.test("pace: the share of a credit cycle gone", function()
-	local gone = pace.cycle({ cycle_start = "2026-10-10T00:00:00Z", cycle_end = "2026-11-10T00:00:00Z" }, NOW)
-	close(gone, 2036940 / 2678400, "23 d 13 h 49 min of 31 d")
-	t.eq(pace.cycle({ cycle_start = "2026-11-10T00:00:00Z", cycle_end = "2026-12-10T00:00:00Z" }, NOW), 0, "not begun")
-	t.eq(pace.cycle({ cycle_end = "2026-11-10T00:00:00Z" }, NOW), nil, "no start")
-	t.eq(pace.cycle({ cycle_start = "2026-11-10T00:00:00Z", cycle_end = "2026-11-10T00:00:00Z" }, NOW), nil, "empty")
 end)

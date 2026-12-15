@@ -3,11 +3,20 @@
 
 local util = require("./util")
 
--- How full a usage window or credit estimate is, from its percentage left.
+-- How full a usage window is, from its percentage left.
 export type Level = "good" | "warn" | "bad" | "muted"
 
 -- What a source's state says: a short label, its level and an optional hint.
 export type StateText = { label: string, level: Level, hint: string? }
+
+-- A provider's billing page, where the API credit balance of the
+-- organization picked there shows, and the site's name.
+export type BalanceLink = { url: string, site: string }
+
+-- An API spend reading as the panel and widgets show it: the amount, as a
+-- last reading unless it was read fine in a cycle still running, and the
+-- reporting cycle it covers (nil without a start).
+export type Spend = { amount: string, current: boolean, period: string? }
 
 -- Helpers bound to one moment (`now`, UTC epoch seconds) and one local-time
 -- converter (`localtime(t)` returns an os.date("*t") table), plus the
@@ -19,6 +28,7 @@ export type F = {
 	reset: (iso: any) -> string?,
 	reset_date: (t: number) -> string,
 	cycle: (iso: any) -> string?,
+	spend: (credits: any) -> Spend?,
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
 	countdown: (iso: any) -> string?,
@@ -43,6 +53,16 @@ local M = {}
 M.VIEW_TONE = { good = "accent", warn = "warning", bad = "error", muted = "muted" } :: { [string]: string }
 -- Tones of widgets and their hover-card rows.
 M.CHROME_TONE = { good = "accent", warn = "warn", bad = "error", muted = "muted" } :: { [string]: string }
+
+-- Fixed public pages: no key, organization or account goes into them, and
+-- each account links its own, even when several share an organization.
+local API_BALANCE: { [string]: BalanceLink } = {
+	claude = table.freeze({ url = "https://platform.claude.com/spending/billing", site = "Claude Console" }),
+	codex = table.freeze({
+		url = "https://platform.openai.com/settings/organization/billing/credit-grants",
+		site = "OpenAI Platform",
+	}),
+}
 
 local WEEKDAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
@@ -85,11 +105,8 @@ M.text = {
 	ago = function(ago: string): string
 		return ago .. " ago"
 	end,
-	tile = { tightest = "Tightest limit", credits = "API credits", next_reset = "Next reset", none = "—" },
+	tile = { tightest = "Tightest limit", next_reset = "Next reset", none = "—" },
 	left = "left",
-	of = function(x: string): string
-		return "of " .. x
-	end,
 	payg = "pay-as-you-go",
 	counts = function(accounts: number, providers: number): string
 		return plural(accounts, "account", "accounts") .. " · " .. plural(providers, "provider", "providers")
@@ -107,32 +124,24 @@ M.text = {
 	pct_left = function(pct: number): string
 		return tostring(math.round(pct)) .. "% left"
 	end,
-	credits = {
-		row = "API credits",
-		value = function(x: string, y: string): string
-			return "≈ " .. x .. " of " .. y
+	spend = {
+		row = "API spend",
+		since = function(from: string): string
+			return "organization total since " .. from
 		end,
-		zero = "$0 left, further spend uses purchased credits",
-		not_connected = "not connected",
-		expires = function(d: string): string
-			return "expires " .. d
+		ended = function(from: string, to: string): string
+			return "organization total " .. from .. " – " .. to .. " · cycle ended"
 		end,
-		ended = function(d: string): string
-			return "cycle ended " .. d
+		cycle_ended = function(to: string): string
+			return "This reading is from the reporting cycle that ended " .. to .. "."
 		end,
-		awaiting_reading = "Waiting for a fresh credit reading",
-		keys_missing = function(n: number): string
-			return plural(n, "Admin key", "Admin keys") .. " missing"
+		tip = "Costs the provider has reported for the API organization that owns the Admin key since the "
+			.. "reporting cycle began. Costs can arrive hours late, and accounts in one organization show the "
+			.. "same total. This is not a balance: View API balance opens the provider's billing page.",
+		balance = "View API balance",
+		opens = function(site: string): string
+			return "Opens " .. site .. " billing"
 		end,
-		part = function(name: string, amount: string): string
-			return name .. " " .. amount
-		end,
-		approximate = function(amount: string): string
-			return "≈ " .. amount
-		end,
-		tip = "Estimate: monthly grant minus organization spend since the cycle started. Cost data lags by hours "
-			.. "(Anthropic up to 24 h), spend the credits do not cover is counted too, purchased credits are not "
-			.. "visible, and the first cycle is prorated.",
 	},
 	banked = function(n: number): string
 		return plural(n, "reset", "resets") .. " banked"
@@ -149,8 +158,8 @@ M.text = {
 		limits_item = function(who: string): string
 			return who .. " · Limits"
 		end,
-		credits_item = function(who: string): string
-			return who .. " · API credits"
+		spend_item = function(who: string): string
+			return who .. " · API spend"
 		end,
 		balance_item = "OpenRouter · Balance",
 		config_item = function(field: string): string
@@ -176,9 +185,10 @@ M.text = {
 			checks = "Checks",
 			http = "HTTP status",
 			plan = "Plan",
-			cycle = "Billing cycle",
+			cycle = "Reporting cycle",
 			spent = "Spent",
 			costs = "Costs up to",
+			balance = "API balance",
 		},
 		every = function(interval: string, next: string): string
 			return "every " .. interval .. " · next " .. next
@@ -223,7 +233,7 @@ M.text = {
 		keychain_item_missing = function(service: string): string
 			return 'Keychain item "' .. service .. '" was not found. Check keys in config.json with "AI Limits: Edit settings".'
 		end,
-		not_configured = "Add a credits block to this account to estimate its API credits.",
+		not_configured = "Add a credits block to this account to show its organization's API spend.",
 		timeout = "The source did not answer in time.",
 		rate_limited = "The vendor is rate limiting (HTTP 429). Try later.",
 		http = function(code: any): string
@@ -318,11 +328,13 @@ M.text = {
 		claude_limits = "Claude Code status line snapshot",
 		claude_usage = "Claude Code · /usage",
 		codex_limits = "Codex App Server · account/rateLimits/read",
-		anthropic_credits = function(name: any, service: any): string
-			return "Anthropic Usage and Cost Analytics API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
+		anthropic_spend = function(name: any, service: any): string
+			return "Anthropic Usage and Cost Analytics API"
+				.. M.key_source("Admin key", name, service)
+				.. " · organization spend since the cycle began"
 		end,
-		openai_credits = function(name: any, service: any): string
-			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · grant − spend since cycle start"
+		openai_spend = function(name: any, service: any): string
+			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · organization spend since the cycle began"
 		end,
 		openrouter = function(name: any, service: any): string
 			return "OpenRouter /api/v1/credits" .. M.key_source("key", name, service)
@@ -518,7 +530,13 @@ function M.account_name(account: any, short: boolean?): string
 	return M.vendor_name(account.vendor, short) .. " · " .. (if type(label) == "string" then label else tostring(account.id))
 end
 
--- Where a payload account's limits or credits come from (no paths).
+-- The billing page with the API balance of a vendor's accounts, or nil for
+-- a vendor without one.
+function M.api_balance(vendor: any): BalanceLink?
+	return API_BALANCE[vendor]
+end
+
+-- Where a payload account's limits or API spend come from (no paths).
 function M.source_description(account: any, kind: string): string
 	local limits = if type(account.limits) == "table" then account.limits else {}
 	if
@@ -536,8 +554,8 @@ function M.source_description(account: any, kind: string): string
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	return if credits.provider == "anthropic"
-		then T.source.anthropic_credits(credits.key_name, credits.key_service)
-		else T.source.openai_credits(credits.key_name, credits.key_service)
+		then T.source.anthropic_spend(credits.key_name, credits.key_service)
+		else T.source.openai_spend(credits.key_name, credits.key_service)
 end
 
 -- The hint of a payload config issue `{field, reason}`.
@@ -633,6 +651,24 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day)
 	end
 
+	-- What a spend record reads, or nil without an amount; zero is one. Its
+	-- cycle reads from its start while it runs, start to end once it ended.
+	local function spend(credits: any): Spend?
+		local spent = util.finite(credits.spent_usd)
+		if spent == nil then
+			return nil
+		end
+		local ended = util.has_elapsed(credits.cycle_end, now)
+		local current = credits.state == "ok" and not ended
+		local from, to = cycle(credits.cycle_start), if ended then cycle(credits.cycle_end) else nil
+		local amount = M.money(spent)
+		return {
+			amount = if current then amount else T.last_reading(amount),
+			current = current,
+			period = if from == nil then nil elseif to ~= nil then T.spend.ended(from, to) else T.spend.since(from),
+		}
+	end
+
 	-- How long ago `iso` was ("3 min"), or nil when it is no time.
 	local function since(iso: any): string?
 		local t = parse(iso)
@@ -688,6 +724,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		reset = reset,
 		reset_date = reset_date,
 		cycle = cycle,
+		spend = spend,
 		ago = M.ago,
 		since = since,
 		countdown = countdown,

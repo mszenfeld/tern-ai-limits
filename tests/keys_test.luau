@@ -40,8 +40,8 @@ end
 
 local MAPPED = {
 	accounts = {
-		{ id = "claude", vendor = "claude", label = "Main", credits = { grant_usd = 200, cycle_day = 10 } },
-		{ id = "codex", vendor = "codex", label = "Main", credits = { grant_usd = 200, cycle_day = 1 } },
+		{ id = "claude", vendor = "claude", label = "Main", credits = { cycle_day = 10 } },
+		{ id = "codex", vendor = "codex", label = "Main", credits = { cycle_day = 1 } },
 	},
 	keys = {
 		AI_LIMITS_ANTHROPIC_ADMIN_KEY = { service = "api/anthropic-admin" },
@@ -110,10 +110,9 @@ t.test("keys: an Admin key is read from the named item", function()
 	fake.check(deps)
 	t.eq(r.state, "ok")
 	t.eq(r.data.key_service, "api/anthropic-admin")
-	t.eq(
-		format.source_description({ vendor = "claude", limits = {}, credits = r.data }, "credits"),
-		"Anthropic Usage and Cost Analytics API (Admin key from Keychain item api/anthropic-admin) · grant − spend since cycle start"
-	)
+	local description = format.source_description({ vendor = "claude", limits = {}, credits = r.data }, "credits")
+	t.truthy(string.find(description, "Keychain item api/anthropic-admin", 1, true))
+	t.truthy(string.find(description, "organization spend", 1, true))
 
 	local missing = fake.deps({ now = NOW, platform = "macos" })
 	fake.on_run(missing, item_argv("api/anthropic-admin"), { status = 44 })

@@ -1,6 +1,6 @@
 --!strict
--- Subscription API grant estimates from organization spending, not cash
--- balances (port of ai_limits/sources/costs.py). Sums are exact decimals.
+-- Organization API spend for the reporting cycle, not a balance.
+-- Totals use exact decimal sums.
 
 local cycles = require("../cycles")
 local decimal = require("../decimal")
@@ -31,9 +31,6 @@ end
 
 local function rows_of(page: { [string]: any }): { any }
 	local rows = page.data
-	if rows == nil then
-		return {}
-	end
 	if not util.is_list(rows) then
 		error("Invalid cost data", 0)
 	end
@@ -104,7 +101,7 @@ local function with_metadata(metadata: { [string]: any }, extra: { [string]: any
 	return data
 end
 
--- Estimates the configured grant minus this cycle's paginated API spending.
+-- Reads this cycle's paginated API spending.
 function costs.fetch(
 	deps: Deps,
 	spec: AccountSpec,
@@ -125,7 +122,6 @@ function costs.fetch(
 		provider = provider,
 		key_name = credits.key_name,
 		key_service = if credits.keychain ~= nil then credits.keychain.service else nil,
-		grant_usd = util.round(credits.grant_usd, 2),
 		cycle_start = util.iso_utc(start),
 		cycle_end = util.iso_utc(finish),
 	}
@@ -170,15 +166,12 @@ function costs.fetch(
 				done(result.make("error", "bad-response", nil, table.clone(metadata)))
 				return
 			end
-			local remaining, over_grant = cycles.estimate_remaining(credits.grant_usd, spent)
 			done(result.make(
 				"ok",
 				nil,
 				nil,
 				with_metadata(metadata, {
 					spent_usd = spent,
-					remaining_usd = remaining,
-					over_grant = over_grant,
 					data_as_of = data_as_of,
 				})
 			))
@@ -208,8 +201,12 @@ function costs.fetch(
 					then next_page
 					elseif type(next_page) == "number" then tostring(next_page)
 					else nil
-				if #pages >= costs.MAX_PAGES or not util.truthy(page.has_more) or not util.truthy(next_page) or cursor == nil then
+				if not util.truthy(page.has_more) then
 					summarize()
+					return
+				end
+				if #pages >= costs.MAX_PAGES or cursor == nil or cursor == "" then
+					done(result.make("error", "bad-response", nil, table.clone(metadata)))
 					return
 				end
 				request(base_url .. "&page=" .. util.pct_encode(cursor))

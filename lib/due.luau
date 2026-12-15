@@ -45,6 +45,9 @@ function due.record_is_due(
 	if mode == "due" and (record.reason == "keychain-denied" or record.reason == "keychain-timeout") then
 		return false
 	end
+	if mode == "due" and kind == "costs" and record.state == "ok" and util.has_elapsed(record.cycle_end, now) then
+		return true
+	end
 	local attempted = util.parse_iso(record.attempted_at)
 	if attempted == nil then
 		return true

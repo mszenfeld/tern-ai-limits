@@ -63,13 +63,13 @@ function fixture.scenario(): any
 
 	local raw = {
 		accounts = {
-			{ id = "claude", vendor = "claude", label = "Main", credits = { grant_usd = 200, cycle_day = 10 } },
+			{ id = "claude", vendor = "claude", label = "Main", credits = { cycle_day = 10 } },
 			{
 				id = "claude-work",
 				vendor = "claude",
 				label = "Work",
 				config_dir = work,
-				credits = { grant_usd = 100, cycle_day = 1, admin_key = "AI_LIMITS_WORK_ADMIN_KEY" },
+				credits = { cycle_day = 1, admin_key = "AI_LIMITS_WORK_ADMIN_KEY" },
 			},
 			{ id = "claude-ent", vendor = "claude", label = "Enterprise", config_dir = enterprise },
 			{ id = "claude-alt", vendor = "claude", label = "Alt", config_dir = alternate },
@@ -78,7 +78,7 @@ function fixture.scenario(): any
 				vendor = "codex",
 				label = "Main",
 				codex_home = codex,
-				credits = { grant_usd = 200, cycle_day = 28 },
+				credits = { cycle_day = 28 },
 			},
 			{ id = "broken", vendor = "gemini" },
 		},

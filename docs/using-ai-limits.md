@@ -11,14 +11,16 @@ you prefer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/widget-hover-dark.webp">
-  <img src="screenshots/widget-hover.webp" width="330" alt="Claude Code widget hover card with usage percentages, reset times, and a Refresh button">
+  <img src="screenshots/widget-hover.webp" width="330" alt="Claude Code widget hover card showing limits, API spend, a balance link, and Refresh">
 </picture>
 
 *Sample data.*
 
 Hover over the widget to see which limit is tightest, when each window resets,
 and when that account was last read. Press **Refresh** there to check that
-account, or click the widget to open the panel.
+account, or click the widget to open the panel. ⌘-click **View API balance**
+to open the provider's billing page. If you've enabled [API spend](api-credits.md),
+the widget and card also show your organization's reported costs.
 
 ## Panel
 

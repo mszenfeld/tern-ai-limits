@@ -1,41 +1,49 @@
-# API credit estimates and OpenRouter
+# API spend and balances
 
 [Back to AI Limits](../README.md)
 
-You can use AI Limits for subscription limits without doing any of this.
-These optional features need macOS Keychain and `/usr/bin/curl`.
+You don't need API keys for subscription limits or the **View API balance**
+links. The optional spend reports and OpenRouter balance use macOS Keychain
+and `/usr/bin/curl`.
 
-## Estimate monthly API credits
+## Show API spend
 
 Open **AI Limits: Edit settings** and add a `credits` field to the account
-you want to track. For example, if you received $100 in API credits and your
-cycle starts on the 10th:
+you want to track. For example, if your reporting cycle starts on the 10th:
 
 ```json
 {
   "id": "claude",
   "vendor": "claude",
-  "credits": { "grant_usd": 100, "cycle_day": 10 }
+  "credits": { "cycle_day": 10 }
 }
 ```
 
-Set `grant_usd` to the amount you actually received (greater than 0 and at
-most 100000). The first grant may be prorated. New Anthropic subscribers can
-claim their credits after seven days. Set `cycle_day` to your monthly billing
-day (1–31). The cycle starts at midnight UTC; if the month is shorter, it
-starts on that month's last day.
+Set `cycle_day` to a day of the month (1–31). The cycle starts at midnight UTC;
+if the month is shorter, it starts on that month's last day. You no longer
+need `grant_usd`. Older configurations still work, and you can remove it.
 
 [Store the provider's Admin API key](#store-api-keys). Use the default name
 below or set `credits.admin_key` to a different Keychain key name. A custom
 name must be 2–64 characters, start with an uppercase letter, and contain
 only uppercase letters, digits and `_`.
 
-AI Limits subtracts organization spend since the start of the cycle from
-your grant and stops at zero. This is an estimate: costs can arrive late,
-so the plugin may show more than you have left. Anthropic says costs usually
-arrive within four hours but can take up to 24; OpenAI doesn't publish a lag
-guarantee. Spending that your grant doesn't cover lowers the estimate, and
-purchased credits aren't included.
+The card and widget show the costs the provider has reported for the API
+organization that owns the key, since the cycle began. Costs can arrive
+late; see **Details** for when AI Limits last read them. Accounts may refer
+to the same organization, so AI Limits doesn't add their amounts together.
+
+## Check remaining credits
+
+⌘-click **View API balance** on the account card or widget. Select the
+organization tied to your credits on the provider's billing page:
+
+- **Anthropic:** [Billing → Promotional credits](https://platform.claude.com/spending/billing)
+- **OpenAI:** [Billing → Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants)
+
+The providers' cost reports don't show how much credit is left. The spend
+shown in Tern doesn't tell you how much has been deducted from a grant or
+how much you'll owe.
 
 ## Show your OpenRouter balance
 

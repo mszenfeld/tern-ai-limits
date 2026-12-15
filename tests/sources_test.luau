@@ -20,7 +20,6 @@ local function credits_spec(vendor: string, cycle_day: number?): any
 		vendor = vendor,
 		label = "Main",
 		credits = {
-			grant_usd = 200,
 			cycle_day = cycle_day or 10,
 			key_name = if vendor == "claude" then "AI_LIMITS_ANTHROPIC_ADMIN_KEY" else "AI_LIMITS_OPENAI_ADMIN_KEY",
 		},
@@ -178,7 +177,7 @@ end)
 
 -- Costs (port of tests/test_costs.py)
 
-t.test("costs: Anthropic cents and the remaining grant", function()
+t.test("costs: Anthropic reports organization spend and the provider data time", function()
 	local page = fixture.json("anthropic_cost.json")
 	t.eq({ costs.parse_anthropic({ page }) }, { 58.0, "2026-11-02T10:00:00Z" })
 	local deps = keyed_deps()
@@ -189,10 +188,7 @@ t.test("costs: Anthropic cents and the remaining grant", function()
 		data = {
 			provider = "anthropic",
 			key_name = "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
-			grant_usd = 200.0,
 			spent_usd = 58.0,
-			remaining_usd = 142.0,
-			over_grant = false,
 			cycle_start = "2026-10-10T00:00:00Z",
 			cycle_end = "2026-11-10T00:00:00Z",
 			data_as_of = "2026-11-02T10:00:00Z",
@@ -206,14 +202,14 @@ t.test("costs: Anthropic cents and the remaining grant", function()
 	})
 end)
 
-t.test("costs: OpenAI sums two pages and marks overspending", function()
+t.test("costs: OpenAI reports the full organization spend across two pages", function()
 	local first, second = fixture.json("openai_costs_page1.json"), fixture.json("openai_costs_page2.json")
 	t.eq(costs.parse_openai({ first, second }), 237.0)
 	local deps = keyed_deps()
 	json_route(deps, OPENAI_BASE, "Bearer admin-oai-test", first)
 	json_route(deps, OPENAI_BASE .. "&page=page_2", "Bearer admin-oai-test", second)
 	local result = fetch_credits(deps, credits_spec("codex"))
-	t.eq({ result.state, result.data.spent_usd, result.data.remaining_usd, result.data.over_grant }, { "ok", 237.0, 0.0, true })
+	t.eq({ result.state, result.data.spent_usd }, { "ok", 237.0 })
 	t.eq(result.data.provider, "openai")
 	t.eq(result.data.data_as_of, nil)
 	t.eq(#deps.calls.http, 2)
@@ -237,14 +233,13 @@ t.test("costs: half-cent sums round half-even once", function()
 	t.eq(costs.parse_openai({}), 0.0)
 end)
 
-t.test("costs: missing keys, unconfigured credits and Keychain failures", function()
+t.test("costs: missing keys, unconfigured spend and Keychain failures", function()
 	local deps = keyed_deps({})
 	local missing = fetch_credits(deps, credits_spec("claude"))
 	t.eq({ missing.state, missing.reason }, { "no-credentials", "admin-key-missing" })
 	t.eq(missing.data, {
 		provider = "anthropic",
 		key_name = "AI_LIMITS_ANTHROPIC_ADMIN_KEY",
-		grant_usd = 200.0,
 		cycle_start = "2026-10-10T00:00:00Z",
 		cycle_end = "2026-11-10T00:00:00Z",
 	})
@@ -285,7 +280,7 @@ t.test("costs: day 31 uses the clamped cycle start", function()
 	t.truthy(has(deps.calls.http[1].url, "starting_at=2027-01-31T00:00:00Z"))
 end)
 
-t.test("costs: pagination encodes cursors and stops at 20 pages or without a cursor", function()
+t.test("costs: encode cursors and never report incomplete pagination as spend", function()
 	local deps = keyed_deps()
 	json_route(deps, ANTHROPIC_BASE, "admin-ant-test", {
 		data = { { cost = { amount = "100", currency = "USD" } } },
@@ -300,16 +295,24 @@ t.test("costs: pagination encodes cursors and stops at 20 pages or without a cur
 	t.eq({ result.state, result.data.spent_usd }, { "ok", 3.0 })
 	t.eq(#deps.calls.http, 2)
 
-	for _, case in { { { data = {}, has_more = true, next_page = "again" }, 20 }, { { data = {}, has_more = true }, 1 }, { { data = {}, has_more = false, next_page = "x" }, 1 } } do
+	local rows = { { cost = { amount = "100", currency = "USD" } } }
+	for _, case in { { { data = rows, has_more = true, next_page = "again" }, 20 }, { { data = rows, has_more = true }, 1 } } do
 		local paged = keyed_deps()
 		json_route(paged, fixture.ANTHROPIC_COST_URL, "admin-ant-test", case[1])
-		t.eq(fetch_credits(paged, credits_spec("claude")).state, "ok")
+		local incomplete = fetch_credits(paged, credits_spec("claude"))
+		t.eq({ incomplete.state, incomplete.reason }, { "error", "bad-response" })
+		t.eq(incomplete.data.spent_usd, nil, "partial totals aren't reported")
 		t.eq(#paged.calls.http, case[2])
 	end
+
+	local empty = keyed_deps()
+	json_route(empty, ANTHROPIC_BASE, "admin-ant-test", { data = {}, has_more = false })
+	local zero = fetch_credits(empty, credits_spec("claude"))
+	t.eq({ zero.state, zero.data.spent_usd }, { "ok", 0.0 })
 end)
 
 t.test("costs: invalid responses are bad-response", function()
-	for _, body in { "[1]", '{"data": "bad"}', '{"data": [{"cost": {"currency": "USD", "amount": "bad"}}]}', '{"data": [1]}', "null" } do
+	for _, body in { "[1]", "{}", '{"data": "bad"}', '{"data": [{"cost": {"currency": "USD", "amount": "bad"}}]}', '{"data": [1]}', "null" } do
 		local deps = keyed_deps()
 		fake.route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", { status = 200, body = body })
 		local result = fetch_credits(deps, credits_spec("claude"))
