@@ -13,20 +13,21 @@ local OBSERVED = NOW - 60
 local SESSION = { used_percentage = 0, resets_at = NOW + 3600 }
 local WEEK = { used_percentage = 12.5, resets_at = NOW + 7 * 86400 }
 
-local function read(deps: any, config_dir: string?, alive: (() -> boolean)?): types.SourceResult
+local function read(deps: any, config_dir: string?, alive: (() -> boolean)?, plan: string?): types.SourceResult
 	local spec: types.AccountSpec = {
 		kind = "account",
 		id = "claude",
 		vendor = "claude",
 		label = "Main",
 		config_dir = config_dir,
+		plan = plan,
 	}
 	local results: { types.SourceResult } = {}
 	claude.fetch(deps, spec, 3500, function(outcome)
 		table.insert(results, outcome)
 	end, alive)
 	t.eq(#results, 1)
-	t.eq(deps.calls.run, {}, "no keychain, Claude or HTTP process")
+	fake.check(deps)
 	t.eq(deps.calls.warn, {})
 	return results[1]
 end
@@ -46,6 +47,7 @@ t.test("Claude status line: missing snapshot ignores legacy login files", functi
 	})
 	t.eq(read(deps), NOT_CONFIGURED)
 	t.eq(deps.calls.read, { FILE })
+	t.eq(deps.calls.run, {}, "a missing snapshot does not start the CLI")
 end)
 
 t.test("Claude status line: explicit profile does not fall back to another profile", function()
@@ -58,12 +60,16 @@ t.test("Claude status line: explicit profile does not fall back to another profi
 	t.eq(read(deps, configured), NOT_CONFIGURED)
 
 	snapshot(deps, WORK_FILE, { schema = 1, observed_at = OBSERVED, seven_day = WEEK })
+	deps.claude_auth[WORK_DIR] = { stdout = '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team","email":"a@example.invalid"}' }
 	t.eq(read(deps, configured), {
 		state = "no-session",
 		observed_at = OBSERVED,
-		data = { windows = { { kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" } } },
+		data = { plan = "Team", windows = { { kind = "week", used_pct = 12.5, reset_at = "2026-01-08T00:00:00Z" } } },
 	})
 	t.eq(deps.calls.read, { WORK_FILE, WORK_FILE })
+	t.eq(deps.calls.run, {
+		{ argv = { "claude", "auth", "status" }, timeout_ms = 2000, env = { CLAUDE_CONFIG_DIR = WORK_DIR } },
+	})
 end)
 
 t.test("Claude status line: zero is a reading and polling preserves observation time", function()
@@ -96,6 +102,51 @@ t.test("Claude status line: a valid snapshot with no windows is a successful rea
 	local deps = fake.deps({ home = HOME, now = NOW })
 	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED })
 	t.eq(read(deps), { state = "ok", observed_at = OBSERVED, data = { windows = {} } })
+end)
+
+t.test("Claude auth status: show the reported plan without guessing a Max multiplier", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
+	for _, case in {
+		{ "pro", "Pro" },
+		{ "max", "Max" },
+		{ "ultra", "Ultra (20×)" },
+		{ "enterprise", "Enterprise" },
+	} do
+		deps.claude_auth[DEFAULT_DIR] = { stdout = deps.encode_json({
+			loggedIn = true, authMethod = "claude.ai", subscriptionType = case[1],
+		}, false) }
+		local outcome = read(deps)
+		t.eq(outcome.data.plan, case[2], case[1])
+		t.eq(outcome.observed_at, OBSERVED)
+	end
+end)
+
+t.test("Claude auth status: unavailable metadata doesn't break a valid usage reading", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
+	for _, reply in {
+		{ status = 127 },
+		{ status = -1, timed_out = true },
+		{ stdout = "{" },
+		{ stdout = string.rep(" ", 16385) },
+		{ stdout = '{"loggedIn":false,"authMethod":"claude.ai","subscriptionType":"max"}' },
+		{ stdout = '{"loggedIn":true,"authMethod":"api_key","subscriptionType":"max"}' },
+		{ stdout = '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"private-email@example.invalid"}' },
+	} do
+		deps.claude_auth[DEFAULT_DIR] = reply
+		local outcome = read(deps)
+		t.eq(outcome.state, "ok")
+		t.eq(outcome.observed_at, OBSERVED)
+		t.eq(outcome.data, { windows = { { kind = "session", used_pct = 0, reset_at = "2026-01-01T01:00:00Z" } } })
+	end
+end)
+
+t.test("Claude auth status: a configured plan needs no CLI lookup", function()
+	local deps = fake.deps({ home = HOME, now = NOW })
+	snapshot(deps, FILE, { schema = 1, observed_at = OBSERVED, five_hour = SESSION })
+	t.eq(read(deps, nil, nil, "Max (5×)").state, "ok")
+	t.eq(deps.calls.run, {})
 end)
 
 t.test("Claude status line: unreadable, oversized and invalid JSON are bad responses", function()

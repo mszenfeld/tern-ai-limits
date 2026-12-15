@@ -722,7 +722,6 @@ function M.new(ui: UI): View
 		return {
 			key = key,
 			icon = if account.credits == nil then "warn" else provider_icon(account.vendor),
-			meta = if type(account.plan) == "string" then account.plan else nil,
 		}
 	end
 
@@ -816,7 +815,11 @@ function M.new(ui: UI): View
 		end
 
 		local props = account_header(account, key)
-		if status ~= nil then
+		if type(account.plan) == "string" then
+			local badge = with(ui.badge(account.plan, "muted"), { key = "plan" })
+			table.insert(body, if status ~= nil then with(ui.row({ badge, status }), { key = "badges" }) else badge)
+			props["end"] = M.card_node_id(key) .. (if status ~= nil then ".badges" else ".plan")
+		elseif status ~= nil then
 			table.insert(body, status)
 			props["end"] = M.card_node_id(key) .. ".status"
 		end

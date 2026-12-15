@@ -106,6 +106,7 @@ end
 
 -- Fake deps. opts: now, mono, home, platform, env, dirs, files, unreadable,
 -- run (argv key → answer), http (list of { url, auth, answer }),
+-- claude_auth (CLAUDE_CONFIG_DIR → auth status response),
 -- codex (CODEX_HOME → rate limits response or HANG; no entry means logged out),
 -- write_error.
 function fake.deps(opts: any?): any
@@ -118,6 +119,7 @@ function fake.deps(opts: any?): any
 	deps.env = o.env or {}
 	deps.answers = o.run or {}
 	deps.routes = o.http or {}
+	deps.claude_auth = o.claude_auth or {}
 	deps.codex = o.codex or {}
 	deps.write_error = o.write_error
 	deps.calls = { run = {}, spawn = {}, http = {}, warn = {}, unexpected = {}, read = {} }
@@ -226,7 +228,7 @@ function fake.deps(opts: any?): any
 		}
 	end
 	deps.run = function(argv: { string }, run_opts: any, done: (any) -> ())
-		local call = { argv = table.clone(argv), stdin = run_opts.stdin, timeout_ms = run_opts.timeout_ms }
+		local call = { argv = table.clone(argv), stdin = run_opts.stdin, timeout_ms = run_opts.timeout_ms, env = run_opts.env }
 		table.insert(deps.calls.run, call)
 		local key = fake.key(argv)
 		if key == fake.key(fake.CURL_ARGV) then
@@ -260,6 +262,10 @@ function fake.deps(opts: any?): any
 			return
 		end
 		local answer = deps.answers[key]
+		if key == "claude\0auth\0status" then
+			local directory = run_opts.env.CLAUDE_CONFIG_DIR
+			answer = deps.claude_auth[directory] or { status = 1 }
+		end
 		if answer == nil then
 			table.insert(deps.calls.unexpected, "run " .. table.concat(argv, " "))
 			error("unexpected argv: " .. table.concat(argv, " "), 0)

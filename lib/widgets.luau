@@ -123,9 +123,13 @@ local function card(account: any, f: F, waiting: boolean): { WidgetCardRow }
 		status = row(T.widget.status, state.label, state.level)
 	end
 
-	local fixed = (if session then 1 else 0) + (if credits_row then 1 else 0) + (if status then 1 else 0)
+	local plan = if type(account.plan) == "string" then account.plan else nil
+	local fixed = (if session then 1 else 0) + (if credits_row then 1 else 0) + (if status then 1 else 0) + (if plan then 1 else 0)
 	local slots = MAX_ROWS - 1 - fixed
 	local rows: { WidgetCardRow } = {}
+	if plan ~= nil then
+		table.insert(rows, row(T.details.fact.plan, plan, "good"))
+	end
 	if session then
 		table.insert(rows, session)
 	end

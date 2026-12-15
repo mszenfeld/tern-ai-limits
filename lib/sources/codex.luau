@@ -2,6 +2,7 @@
 -- Read-only Codex account usage over the App Server's local JSONL transport.
 
 local decimal = require("../decimal")
+local plans = require("../plans")
 local result = require("../result")
 local types = require("../types")
 local util = require("../util")
@@ -20,37 +21,6 @@ local INITIALIZE = '{"id":1,"method":"initialize","params":{"clientInfo":{"name"
 local INITIALIZED = '{"method":"initialized"}\n'
 local READ_ACCOUNT = '{"id":2,"method":"account/read","params":{"refreshToken":false}}\n'
 local READ_LIMITS = '{"id":3,"method":"account/rateLimits/read"}\n'
-
--- Public PlanType values. Ignore unknown values rather than persist arbitrary
--- strings from the child. In particular "unknown" is not a plan to display.
-local PLANS: { [string]: string } = {
-	free = "Free",
-	go = "Go",
-	plus = "Plus",
-	pro = "Pro",
-	prolite = "Prolite",
-	promax = "Promax",
-	team = "Team",
-	self_serve_business_prolite = "Self_Serve_Business_Prolite",
-	self_serve_business_usage_based = "Self_Serve_Business_Usage_Based",
-	business = "Business",
-	ent26 = "Ent26",
-	hc_consumption = "Hc_Consumption",
-	law = "Law",
-	finserv = "Finserv",
-	enterprise_cbp_automation = "Enterprise_Cbp_Automation",
-	enterprise_cbp_usage_based = "Enterprise_Cbp_Usage_Based",
-	enterprise = "Enterprise",
-	edu = "Edu",
-	edu_plus = "Edu_Plus",
-	edu_pro = "Edu_Pro",
-	sci = "Sci",
-	sci_plus = "Sci_Plus",
-}
-
-local function plan_type(value: any): string?
-	return if type(value) == "string" then PLANS[value] else nil
-end
 
 local function is_object(value: any): boolean
 	-- Tern preserves the array tag even when the array has no elements.
@@ -187,7 +157,7 @@ local function parse_snapshot(payload: { [string]: any }, account_plan: string?)
 	end
 
 	return {
-		plan = plan_type(base.planType) or account_plan,
+		plan = plans.label("codex", base.planType) or account_plan,
 		windows = windows,
 		banked_resets = banked_resets,
 		codex_credits = codex_credits,
@@ -316,7 +286,7 @@ function codex.fetch(
 			elseif account.type ~= "chatgpt" then
 				finish(result.make("no-credentials", "unsupported-login"))
 			else
-				account_plan = plan_type(account.planType)
+				account_plan = plans.label("codex", account.planType)
 				return 3
 			end
 		else

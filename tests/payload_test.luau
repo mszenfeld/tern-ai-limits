@@ -133,6 +133,20 @@ t.test("payload: current settings control order, labels and vendor matching", fu
 	t.truthy(out.due)
 end)
 
+t.test("payload: a configured plan takes precedence and doesn't require a limits reading", function()
+	local settings, cache = refreshed()
+	local claude, codex = settings.entries[1], settings.entries[5]
+	local changed = with(settings, { entries = {
+		with(claude, { plan = "Ultra (20×)" }),
+		with(codex, { plan = "Pro 100" }),
+	} })
+	local accounts = build(changed, cache).accounts
+	t.eq(accounts[1].plan, "Ultra (20×)")
+	t.eq(accounts[2].plan, "Pro 100")
+	t.eq(build(changed, { sources = {} }).accounts[1].plan, "Ultra (20×)")
+	t.eq(build(settings, cache).accounts[5].plan, "Pro 200")
+end)
+
 t.test("payload: due skips Keychain denials and timeouts but not HTTP timeouts", function()
 	local settings, cache = refreshed()
 	local later = NOW + 86400

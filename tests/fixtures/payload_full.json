@@ -147,7 +147,7 @@
       "id": "codex",
       "vendor": "codex",
       "label": "Main",
-      "plan": "Pro",
+      "plan": "Pro 200",
       "limits": {
         "state": "ok",
         "reason": null,

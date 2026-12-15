@@ -164,7 +164,7 @@ t.test("codex: read-only handshake handles split frames, notifications and wrong
 			accountId = "example-account",
 		} }))
 	finish_ok(session, { state = "ok", data = {
-		plan = "Pro",
+		plan = "Pro 200",
 		windows = {
 			{ kind = "week", used_pct = 22, reset_at = "1970-01-01T00:00:00Z" },
 			{ kind = "session", used_pct = 100 },
@@ -191,6 +191,17 @@ t.test("codex: reentrant replies finish and clean up exactly once", function()
 	session.start()
 	finish_ok(session, { state = "ok", data = { plan = "Plus", windows = {} } })
 	t.eq(methods(session), { "initialize", "initialized", "account/read", "account/rateLimits/read" })
+end)
+
+t.test("codex: distinguish the Pro variants returned by the App Server", function()
+	for _, case in {
+		{ "prolite", "Pro 100" },
+		{ "promax", "Pro 500" },
+	} do
+		finish_ok(snapshots('{"rateLimits":{"planType":"' .. case[1] .. '"}}'), {
+			state = "ok", data = { plan = case[2], windows = {} },
+		})
+	end
 end)
 
 t.test("codex: optional snapshot fields do not substitute for the required bucket", function()

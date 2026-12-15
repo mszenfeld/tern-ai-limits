@@ -1,6 +1,7 @@
 --!strict
--- Claude subscription windows from the local status line snapshot.
+-- Claude usage from the status line and the plan from CLI auth status.
 
+local plans = require("../plans")
 local result = require("../result")
 local types = require("../types")
 local util = require("../util")
@@ -13,6 +14,8 @@ type Window = { kind: string, used_pct: number, reset_at: string }
 local claude = {}
 
 local MAX_SNAPSHOT_BYTES = 8192
+local MAX_AUTH_BYTES = 16384
+local AUTH_TIMEOUT_MS = 2000
 
 function claude.directory(deps: Deps, config_dir: string?): string
 	return if config_dir ~= nil then util.normalize_path(config_dir) else deps.home .. "/.claude"
@@ -45,7 +48,7 @@ end
 function claude.fetch(
 	deps: Deps,
 	spec: AccountSpec,
-	_timeout_ms: number,
+	timeout_ms: number,
 	done: (SourceResult) -> (),
 	alive: (() -> boolean)?
 )
@@ -78,11 +81,34 @@ function claude.fetch(
 		done(result.make("error", "bad-response"))
 		return
 	end
-	done({
+	local data: { [string]: any } = { windows = windows }
+	local outcome: SourceResult = {
 		state = if payload.five_hour == nil and payload.seven_day ~= nil then "no-session" else "ok",
 		observed_at = observed_at,
-		data = { windows = windows },
-	})
+		data = data,
+	}
+	if spec.plan ~= nil then
+		done(outcome)
+		return
+	end
+
+	-- This lookup is optional: don't turn usable limits into an error when the
+	-- CLI or its subscription field is unavailable. Keep only a known label.
+	deps.run({ "claude", "auth", "status" }, {
+		timeout_ms = math.min(timeout_ms, AUTH_TIMEOUT_MS),
+		env = { CLAUDE_CONFIG_DIR = directory },
+	}, function(auth)
+		if alive ~= nil and not alive() then
+			return
+		end
+		if auth.status == 0 and not auth.timed_out and #auth.stdout <= MAX_AUTH_BYTES then
+			local decoded, status = deps.decode_json(auth.stdout)
+			if decoded and util.is_object(status) and status.loggedIn == true and status.authMethod == "claude.ai" then
+				data.plan = plans.label("claude", status.subscriptionType)
+			end
+		end
+		done(outcome)
+	end)
 end
 
 return claude

@@ -1,6 +1,7 @@
 --!strict
 -- K1 settings validation without reading credentials (port of ai_limits/settings.py).
 
+local plans = require("./plans")
 local types = require("./types")
 local util = require("./util")
 
@@ -25,6 +26,7 @@ local ACCOUNT_FIELDS = {
 	id = true,
 	vendor = true,
 	label = true,
+	plan = true,
 	config_dir = true,
 	codex_home = true,
 	codex_bin = true,
@@ -171,6 +173,10 @@ local function configured_account(
 	if unknown ~= nil then
 		return nil, unknown
 	end
+	local plan = plans.label(vendor, raw.plan)
+	if raw.plan ~= nil and plan == nil then
+		return nil, "plan"
+	end
 	local is_claude = vendor == "claude"
 	local path_field = if is_claude then "config_dir" else "codex_home"
 	local wrong_field = if is_claude then "codex_home" else "config_dir"
@@ -195,6 +201,7 @@ local function configured_account(
 		id = identifier,
 		vendor = vendor,
 		label = label,
+		plan = plan,
 		config_dir = if is_claude then path else nil,
 		codex_home = if is_claude then nil else path,
 		codex_bin = bin,

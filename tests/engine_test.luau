@@ -488,7 +488,7 @@ t.test("engine: jobs reached after the deadline are not started", function()
 	end
 	t.eq(#deps.calls.spawn, 0)
 	t.eq(#deps.calls.http, 1, "only the first HTTP request ran")
-	t.eq(#deps.calls.run, 2)
+	t.eq(fake.count_runs(deps, "/usr/bin/security"), 1, "no later API key lookup started")
 	t.eq(fake.pending_timers(deps), 0)
 end)
 

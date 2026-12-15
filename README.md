@@ -11,7 +11,7 @@ show your OpenRouter pay-as-you-go balance.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
-  <img src="docs/screenshots/overview.webp" alt="AI Limits overview in Tern: Claude Code and Codex limits, weekly usage charts, API credit estimates, and the OpenRouter balance">
+  <img src="docs/screenshots/overview.webp" alt="AI Limits overview in Tern: Claude Ultra and Codex Pro 500 plan badges, usage charts, estimated API credits, and the OpenRouter balance">
 </picture>
 
 *The screenshots use sample data.*
@@ -53,12 +53,13 @@ valid account has a widget named `ai-limits/<account id>`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/widget-hover-dark.webp">
-  <img src="docs/screenshots/widget-hover.webp" width="330" alt="Claude Code widget hover card in Tern showing five-hour and weekly resets, estimated API credits, and Refresh">
+  <img src="docs/screenshots/widget-hover.webp" width="330" alt="Claude Code widget hover card in Tern showing the Ultra plan, five-hour and weekly resets, estimated API credits, and Refresh">
 </picture>
 
 Each ring shows the account's tightest limit and the percentage left.
-Choose `bar` or `text` if you prefer. Hover for all usage windows, API
-credits, status and a Refresh button. Click the widget to open the panel.
+Choose `bar` or `text` if you prefer. Hover for the subscription plan, usage
+windows, API credits, status and a Refresh button. Click the widget to open
+the panel.
 
 ## Configure
 
@@ -115,6 +116,12 @@ To pick specific accounts, list them like this:
 - `codex_bin` optionally selects an absolute or `~/…` path to the Codex
   executable for that account. Use it when Tern's `PATH` does not find the
   installation you use in your terminal.
+- `plan` is an optional label override for an account whose CLI doesn't
+  report the exact tier. For example, set `"plan": "max-5x"` for Claude Max
+  (5×) or `"plan": "max-20x"` for Ultra (formerly Max 20×). For Codex Pro,
+  `prolite`, `pro` and `promax` show Pro 100, Pro 200 and Pro 500,
+  respectively. The override only changes the label.
+
 - `credits` is optional. `grant_usd` is the subscription API grant you
   actually received, greater than 0 and at most 100000. `cycle_day` is the
   monthly billing day, 1–31; cycles start at midnight UTC, and days missing
@@ -180,14 +187,22 @@ the last read. It can't ask Claude Code for a new snapshot. The status line
 only supplies the shared five-hour and weekly windows; it leaves out plan
 names, per-model windows and extra usage.
 
+AI Limits calls [`claude auth status`](https://code.claude.com/docs/en/cli-reference#cli-commands)
+for the same profile to read its subscription type. If Claude Code returns
+`Max` without a multiplier, the panel just says Max. Check your subscription
+on claude.ai and use the `plan` setting if you want to show the exact tier.
+If the command fails or doesn't report a known plan, the limits still work.
+
 ### Codex
 
 Install or update Codex and sign in with ChatGPT in the profile you want
 to track. For a custom profile, use the same `CODEX_HOME` when you sign in
 and as `codex_home` in the plugin. AI Limits starts the
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) briefly to
-read its account and limits. API-key logins do not report subscription
-limits; you can still configure API credit estimates separately.
+read its account and limits. The panel shows the plan reported by the App
+Server, including the Pro variant when available. API-key logins do not
+report subscription limits; you can still configure API credit estimates
+separately.
 
 ## API keys
 
@@ -239,7 +254,8 @@ outside it or press the shortcut again to close it.
 
 ### Overview
 
-The header shows your account count and the last successful read. Below it,
+The header shows your account count and the last successful read. Each
+account card shows a plan badge when the plan is known. Below the header,
 the summary shows your tightest limit, next reset, estimated API credits and
 OpenRouter balance when available. Hover over a value for its source or
 breakdown. Each window has a usage bar, a reset time in your local time zone
@@ -329,6 +345,10 @@ Subscription usage uses two local interfaces:
   written or logged. The plugin reads this file only if it is regular and
   no larger than 8 KiB. Remove the helper from your status line and delete
   the file to stop collecting Claude Code usage.
+  To label the subscription, the plugin runs `claude auth status` with
+  `CLAUDE_CONFIG_DIR` set for that profile. It keeps only a recognized plan
+  name from the JSON response, never the email address, organization details
+  or raw output. It skips this command when you set the `plan` override.
 - The plugin launches `codex app-server --listen stdio://`, with the profile
   directory set through the child process's `CODEX_HOME`. It calls
   `account/read` without asking for a token refresh, then

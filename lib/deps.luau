@@ -51,17 +51,6 @@ local function write_file(path: string, text: string): string?
 	return if ok then nil else "unwritable"
 end
 
-local function run(argv: { string }, opts: RunOptions, done: (RunResult) -> ())
-	local started = pcall(function()
-		tern.process.run(argv, { timeout_ms = opts.timeout_ms, stdin = opts.stdin }, function(result: ProcessResult)
-			done({ status = result.status, stdout = result.stdout, timed_out = result.timed_out })
-		end)
-	end)
-	if not started then
-		done({ status = -2, stdout = "", timed_out = false })
-	end
-end
-
 local function stop(child: Child)
 	if children[child] then
 		children[child] = nil
@@ -82,15 +71,30 @@ fi
 exec "$@"
 ]=]
 
+local function launch(argv: { string }, env: { [string]: string }?): ({ string }, { [string]: string }?)
+	if tern.runtime.os == "windows" or string.sub(argv[1], 1, 1) == "/" then
+		return argv, env
+	end
+	local child_env: { [string]: string } = if env ~= nil then table.clone(env) else {}
+	child_env.TERN_AI_LIMITS_DAEMON_PATH = tern.getenv("PATH") or ""
+	return { "/bin/sh", "-c", LAUNCH, "ai-limits", table.unpack(argv) }, child_env
+end
+
+local function run(argv: { string }, opts: RunOptions, done: (RunResult) -> ())
+	local command, env = launch(argv, opts.env)
+	local started = pcall(function()
+		tern.process.run(command, { timeout_ms = opts.timeout_ms, stdin = opts.stdin, env = env }, function(result: ProcessResult)
+			done({ status = result.status, stdout = result.stdout, timed_out = result.timed_out })
+		end)
+	end)
+	if not started then
+		done({ status = -2, stdout = "", timed_out = false })
+	end
+end
+
 local function spawn(argv: { string }, opts: types.SpawnOptions): ChildHandle?
 	local child: Child? = nil
-	local env = opts.env
-	local command = argv
-	if tern.runtime.os ~= "windows" and string.sub(argv[1], 1, 1) ~= "/" then
-		env = table.clone(env)
-		env.TERN_AI_LIMITS_DAEMON_PATH = tern.getenv("PATH") or ""
-		command = { "/bin/sh", "-c", LAUNCH, "ai-limits", table.unpack(argv) }
-	end
+	local command, env = launch(argv, opts.env)
 	local spawn_options: SpawnOptions = {
 		cwd = opts.cwd,
 		env = env,

@@ -6,7 +6,7 @@
 -- and -1 when it was killed by the timeout or a signal.
 export type RunResult = { status: number, stdout: string, timed_out: boolean }
 
-export type RunOptions = { timeout_ms: number, stdin: string? }
+export type RunOptions = { timeout_ms: number, stdin: string?, env: { [string]: string }? }
 
 export type ChildHandle = {
 	write: (self: ChildHandle, data: string) -> (),
@@ -60,6 +60,7 @@ export type AccountSpec = {
 	id: string,
 	vendor: string, -- "claude" | "codex"
 	label: string,
+	plan: string?, -- canonical display label, when manually specified
 	config_dir: string?,
 	codex_home: string?,
 	codex_bin: string?,

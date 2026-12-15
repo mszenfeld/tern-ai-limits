@@ -211,19 +211,20 @@ end)
 t.test("settings: valid accounts expand paths, strip labels and default key names", function()
 	local parsed = parse({
 		accounts = {
-			account({ config_dir = "~/claude-work", label = "  Main  " }),
+			account({ config_dir = "~/claude-work", label = "  Main  ", plan = "max-5x" }),
 			account({
 				id = "codex-work",
 				vendor = "codex",
 				codex_home = "~/codex-work",
 				codex_bin = "~/.local/bin/codex",
+				plan = "promax",
 				credits = { grant_usd = 100, cycle_day = 31 },
 			}),
 			account({ id = "z", label = "Główne", credits = { grant_usd = 0.01, cycle_day = 1, admin_key = "A0" } }),
 		},
 	})
 	t.eq(parsed.entries, {
-		{ kind = "account", id = "main", vendor = "claude", label = "Main", config_dir = HOME .. "/claude-work" },
+		{ kind = "account", id = "main", vendor = "claude", label = "Main", plan = "Max (5×)", config_dir = HOME .. "/claude-work" },
 		{
 			kind = "account",
 			id = "codex-work",
@@ -231,6 +232,7 @@ t.test("settings: valid accounts expand paths, strip labels and default key name
 			label = "codex-work",
 			codex_home = HOME .. "/codex-work",
 			codex_bin = HOME .. "/.local/bin/codex",
+			plan = "Pro 500",
 			credits = { grant_usd = 100, cycle_day = 31, key_name = "AI_LIMITS_OPENAI_ADMIN_KEY" },
 		},
 		{
@@ -263,6 +265,8 @@ t.test("settings: validation errors name the exact field", function()
 		{ account({ label = "   " }), "label" },
 		{ account({ label = string.rep("a", 41) }), "label" },
 		{ account({ label = 5 }), "label" },
+		{ account({ plan = "promax" }), "plan" },
+		{ account({ plan = 5 }), "plan" },
 		{ account({ extra = true }), "extra" },
 		{ account({ codex_home = "/synthetic" }), "codex_home" },
 		{ account({ vendor = "codex", config_dir = "/synthetic" }), "config_dir" },
