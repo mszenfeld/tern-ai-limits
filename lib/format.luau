@@ -1,8 +1,5 @@
 --!strict
--- English copy and value formatting for the panel (lib/view.luau) and the
--- widgets (lib/widgets.luau). A port of MESSAGES.en and the helpers of
--- hermes-ai-limits desktop/plugin.js, with explicit en-US formatting in place
--- of Intl. Pure: no `tern` global.
+-- English copy and en-US value formatting for the panel and widgets.
 
 local util = require("./util")
 
@@ -390,7 +387,7 @@ function M.number(value: any): string
 	return (if negative then "-" else "") .. text
 end
 
--- How full a window is from its percentage left (Hermes toneForRemaining).
+-- How full a window is from its percentage left.
 function M.level(pct: any): Level
 	local n = util.finite(pct)
 	if n == nil then
@@ -447,8 +444,7 @@ local SIMPLE_HINTS: { [string]: string } = {
 	["invalid-header"] = T.hint.invalid_header,
 }
 
--- The label, level and hint of a source record (`limits`, `credits` or a
--- balance); `kind` is "limits", "credits" or "balance". Hermes stateText.
+-- The label, level and hint of a limits, credits or balance record.
 function M.state_text(source: any, kind: string, _vendor: any): StateText
 	local state = if type(source) == "table" then source.state else nil
 	local entry = if state == nil then { label = T.state.not_read, level = "muted" :: Level } else STATES[state] or STATES.error
@@ -544,7 +540,7 @@ function M.issue_hint(issue: any): string
 	return T.hint.config_invalid(field)
 end
 
--- "12 s", "3 min", "5 h", "2 d" (Hermes `ago`).
+-- "12 s", "3 min", "5 h", "2 d".
 function M.ago(seconds: number): string
 	local s = math.max(0, seconds)
 	if s < 60 then

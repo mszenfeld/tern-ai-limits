@@ -35,8 +35,8 @@ function openrouter.fetch(
 		key_name = openrouter.KEY_NAME,
 		key_service = if keychain ~= nil then keychain.service else nil,
 	}
-	-- Before the request, Hermes reports no key metadata; a named item is
-	-- reported so its hint can name it.
+	-- Before the request, only include key metadata for an explicitly selected
+	-- item so the hint can name it.
 	local early = if keychain ~= nil then metadata else nil
 	secrets.read(deps, openrouter.KEY_NAME, keychain, function(key, state, reason)
 		if state ~= nil then

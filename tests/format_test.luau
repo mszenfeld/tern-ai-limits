@@ -12,7 +12,7 @@ end
 local NOW = util.parse_iso("2026-11-02T13:49:00Z") :: number
 local f = format.new(NOW, utc)
 
-t.test("format: level boundaries (Hermes toneForRemaining)", function()
+t.test("format: level boundaries", function()
 	for _, case in { { 19.9, "bad" }, { 20, "warn" }, { 44.9, "warn" }, { 45, "good" }, { 100, "good" }, { -1, "bad" } } do
 		t.eq(f.level(case[1]), case[2], tostring(case[1]))
 	end

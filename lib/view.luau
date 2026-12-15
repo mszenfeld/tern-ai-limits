@@ -672,8 +672,7 @@ function M.new(ui: UI): View
 		return ui.node("tabs", { key = "tabs", active = state.tab, items = items })
 	end
 
-	-- The credits of an account card (Hermes creditsRow): the estimate with
-	-- its bar, or the state; then the notes that go with it.
+	-- Show the estimate with its bar, or the source state, followed by any notes.
 	local function credits_rows(body: { Node }, account: any, f: F)
 		local credits = account.credits
 		local state = format.state_text(credits, "credits", account.vendor)

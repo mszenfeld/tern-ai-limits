@@ -1,5 +1,5 @@
 --!strict
--- Exact decimal sums for API cost amounts, replacing Hermes' Decimal.
+-- Exact decimal sums for API cost amounts.
 -- A value is sign × digits × 10^exp, with `digits` a string of decimal digits.
 
 local decimal = {}

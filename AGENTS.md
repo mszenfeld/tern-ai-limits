@@ -22,7 +22,6 @@
   Permissions & privacy section.
 - Run `scripts/check.sh` before committing; it must pass with no luau-lsp
   diagnostics.
-- `hermes-ai-limits` is a read-only reference for the port: never modify it.
 - Tables that come from Tern (`tern.json.decode`, `tern.kv.get`,
   `cx.settings:get`) may carry a protected metatable, the JSON array tag.
   `table.clone` and `setmetatable` raise on them: copy element by element.

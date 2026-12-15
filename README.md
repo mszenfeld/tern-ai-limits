@@ -11,8 +11,7 @@ still use on every AI account you pay for:
 ⌥⇧⌘U opens a panel over the current tab from anywhere in Tern, and one ring
 per account sits in the widget bar at the foot of the window.
 
-It started as a standalone Luau port of `hermes-ai-limits`. It does not need
-Hermes at runtime. Subscription usage comes from the vendor CLIs.
+Subscription usage comes from the vendor CLIs.
 
 ## Requirements
 
@@ -26,16 +25,20 @@ Hermes at runtime. Subscription usage comes from the vendor CLIs.
 
 ## Install
 
-The repository is private on GitHub (`git@github.com:mszenfeld/tern-ai-limits.git`);
-link a checkout, so Tern runs it where it is:
+On the Mac where you run Tern, make sure `git` is on your `PATH`, then run:
 
 ```sh
-tern plugin link /Users/mef1st0/Projects/tern-ai-limits
-tern plugin list   # ai-limits 0.1.0 AI Limits — 1 blocks, 0 lenses, window  ready
+tern plugin install github.com/mszenfeld/tern-ai-limits
+tern plugin list
 ```
 
-The plugin runs on the Mac where it is linked. In a session on a remote host
-the toggle says it isn't available there.
+Look for `ai-limits` in the list, then run **AI Limits: Show limits** from
+Tern's palette. The plugin runs locally; its panel isn't available in
+sessions on remote hosts.
+
+If you previously linked a checkout, run `tern plugin unlink ai-limits`
+before installing. To update an installed copy, add `--force` to the
+install command.
 
 ## Configure
 
@@ -125,20 +128,26 @@ readings in either case.
 
 ### Claude Code
 
-Add `statusLine` to the Claude Code profile's `settings.json`, using the full
-path to the helper in your checkout:
+Find the installed status line helper:
+
+```sh
+printf '%s\n' "$(tern plugin dir)/ai-limits/scripts/claude-statusline.sh"
+```
+
+Add `statusLine` to the Claude Code profile's `settings.json`, replacing the
+example path with the one printed above:
 
 ```json
 {
   "statusLine": {
     "type": "command",
-    "command": "sh '/absolute/path/to/tern-ai-limits/scripts/claude-statusline.sh'"
+    "command": "sh '/absolute/path/to/plugins/ai-limits/scripts/claude-statusline.sh'"
   }
 }
 ```
 
 If you already use a status line, add its executable and arguments after
-`--`. For example, use `"command": "sh '/absolute/path/to/tern-ai-limits/scripts/claude-statusline.sh' -- bash ~/.claude/statusline.sh"`.
+`--`. For example, use `"command": "sh '/absolute/path/to/plugins/ai-limits/scripts/claude-statusline.sh' -- bash ~/.claude/statusline.sh"`.
 Both commands get the same JSON input; the helper keeps the existing display
 and writes `ai-limits-status.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`.
 Point the plugin's `config_dir` at the same profile if you use a custom
@@ -196,9 +205,8 @@ Management key.
 access list, which trusts the creating tool. AI Limits reads keys with that
 same tool, so it can poll unattended without a dialog. The other side: any
 program running as your user that invokes `/usr/bin/security` can read these
-keys without a prompt too. That is the same exposure as the `.env` file Hermes
-keeps keys in. Creating the items with `-T ""` would close it, but then every
-background poll would raise a Keychain dialog, so the plugin does not do that.
+keys without a prompt too. Creating the items with `-T ""` would prevent
+unattended reads, so every background poll would raise a Keychain dialog.
 An item you created with another tool may not trust `/usr/bin/security`: the
 first read then shows a macOS dialog (choose **Always Allow** for unattended
 polling, with the same trade-off).
@@ -400,3 +408,7 @@ holds the palette commands. `lib/` holds `--!strict` modules; only
 fakes: no network, no Keychain and no vendor hosts. The one real process is
 `tests/curl_test.luau`, which runs `/usr/bin/curl` against a Lune server on
 127.0.0.1.
+
+## License
+
+[MIT](LICENSE).

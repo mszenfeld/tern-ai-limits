@@ -114,7 +114,7 @@ export type Store = {
 	save_cache: (cache: Cache) -> string?,
 }
 
--- Hermes K4 status payload (kind "ai-limits/status", schema 1).
+-- Plugin status payload (kind "ai-limits/status", schema 1).
 export type Payload = { [string]: any }
 
 export type RefreshMode = "due" | "force"

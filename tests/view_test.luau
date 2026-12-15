@@ -1,4 +1,4 @@
--- lib/view.luau and lib/widgets.luau on Hermes' golden payload, with a stub
+-- lib/view.luau and lib/widgets.luau on the golden status payload, with a stub
 -- of tern.ui whose builders return the documented node shapes and reject
 -- what Tern rejects (a child that is no node, duplicate sibling keys,
 -- unknown tones).
