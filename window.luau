@@ -61,7 +61,7 @@ local function toggle(cx: WindowCx)
 		end
 		return
 	end
-	local pane = cx:new_block(PANEL, nil, "glimpse")
+	local pane = cx:new_block(PANEL, { "refresh" }, "glimpse")
 	if pane == nil then
 		cx:toast(
 			"error",

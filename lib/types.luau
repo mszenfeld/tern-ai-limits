@@ -120,6 +120,6 @@ export type Store = {
 -- Plugin status payload (kind "ai-limits/status", schema 1).
 export type Payload = { [string]: any }
 
-export type RefreshMode = "due" | "force" | "usage"
+export type RefreshMode = "due" | "force" | "usage" | "panel"
 
 return nil

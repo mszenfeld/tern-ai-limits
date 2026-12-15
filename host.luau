@@ -171,11 +171,14 @@ end
 
 local panel_block: BlockDef<Panel> = {
 	font = "sans",
-	init = function(cx, _args, saved)
+	init = function(cx, args, saved)
 		local saved_tab = if type(saved) == "table" then saved.tab else nil
 		local tab = if type(saved_tab) == "string" and table.find(TABS, saved_tab) then saved_tab else "overview"
 		local selected = if type(saved) == "table" and type(saved.selected) == "string" then saved.selected else nil
 		local panel: Panel = { cx = cx, tab = tab, selected = selected }
+		if args[1] == "refresh" and saved == nil then
+			refresh("panel")
+		end
 		panels[cx.pane] = panel
 		return panel
 	end,

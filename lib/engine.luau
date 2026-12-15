@@ -6,6 +6,7 @@
 local cache_mod = require("./cache")
 local config = require("./config")
 local due = require("./due")
+local freshness = require("./freshness")
 local payload_mod = require("./payload")
 local result = require("./result")
 local secrets = require("./secrets")
@@ -45,6 +46,7 @@ export type Engine = {
 	generation: number,
 	listeners: { () -> () },
 	queued_usage: { account_id: string? }?,
+	queued_panel: boolean?,
 	on_change: (self: Engine, fn: () -> ()) -> (),
 	publish: (self: Engine) -> (),
 	refresh: (self: Engine, mode: RefreshMode, account_id: string?) -> (),
@@ -136,8 +138,8 @@ end
 local CARRY_REASONS = { http = true, ["rate-limited"] = true, network = true }
 local FETCHED_STATES = { ok = true, ["no-session"] = true }
 
-local function uses_claude_usage(job: Job, mode: RefreshMode): boolean
-	return mode == "usage" and job.kind == "windows" and job.vendor == "claude"
+local function is_claude_limits(job: Job): boolean
+	return job.kind == "windows" and job.vendor == "claude"
 end
 
 -- Failed manual reads preserve the last reading. A later poll must not
@@ -207,7 +209,8 @@ local function start_job(
 	openrouter_key: types.KeyRef?,
 	manual_usage: boolean,
 	done: (SourceResult) -> (),
-	alive: () -> boolean
+	alive: () -> boolean,
+	fallback: { run: () -> (), after: number? }?
 )
 	local spec = job.spec
 	if job.kind == "balance" then
@@ -219,7 +222,7 @@ local function start_job(
 	elseif manual_usage then
 		claude_usage.fetch(deps, spec, timeout_ms, done, alive)
 	elseif spec.vendor == "claude" then
-		claude.fetch(deps, spec, timeout_ms, done, alive)
+		claude.fetch(deps, spec, timeout_ms, done, alive, fallback)
 	else
 		codex.fetch(deps, spec, timeout_ms, done, alive)
 	end
@@ -291,7 +294,15 @@ local function save(self: Engine, c: Cache)
 end
 
 local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: number, mode: RefreshMode): boolean
-	if uses_claude_usage(job, mode) then
+	if mode == "panel" then
+		if not is_claude_limits(job) then
+			return false
+		end
+		if record ~= nil and not freshness.needs_claude_reading(record.state, util.parse_iso(record.fetched_at), record.windows, now) then
+			return false
+		end
+	end
+	if mode == "panel" or (mode == "usage" and is_claude_limits(job)) then
 		local attempted = if record == nil then nil else util.parse_iso(record.manual_attempted_at)
 		return attempted == nil or due.attempt_is_due(attempted, now, due.REFRESH_FLOOR_S)
 	end
@@ -318,6 +329,8 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 			elseif queued.account_id ~= account_id then
 				queued.account_id = nil
 			end
+		elseif mode == "panel" then
+			self.queued_panel = true
 		end
 		return
 	end
@@ -371,6 +384,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 	local deadline = deps.monotonic_ms() + REFRESH_BUDGET_MS
 	local pending = #due_jobs
 	local results: { [string]: SourceResult } = {}
+	local used_cli: { [string]: boolean } = {}
 	local finished = false
 	local auto_openrouter = self.settings.openrouter == nil
 	local openrouter_key = (self.settings.keys or {})[openrouter.KEY_NAME]
@@ -400,7 +414,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 					end
 					self.openrouter_available = outcome.reason ~= "openrouter-key-missing"
 				end
-				local record = merge(job, sources[job.key], outcome, attempted_at, uses_claude_usage(job, mode))
+				local record = merge(job, sources[job.key], outcome, attempted_at, used_cli[job.key])
 				record.binding = self.bindings[job.key]
 				sources[job.key] = record
 			end
@@ -411,10 +425,13 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 		end
 		self.refreshing = false
 		self:publish()
-		local queued = self.queued_usage
+		local queued, panel = self.queued_usage, self.queued_panel
+		self.queued_usage, self.queued_panel = nil, nil
 		if queued ~= nil then
-			self.queued_usage = nil
 			self:refresh("usage", queued.account_id)
+		end
+		if panel then
+			self:refresh("panel")
 		end
 	end
 
@@ -449,13 +466,26 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 			end)
 		end
 
-		local manual_usage = uses_claude_usage(job, mode)
-		local budget = if manual_usage then USAGE_TIMEOUT_MS else SOURCE_TIMEOUT_MS
+		local manual_usage = mode == "usage" and is_claude_limits(job)
+		local budget = if manual_usage or mode == "panel" then USAGE_TIMEOUT_MS else SOURCE_TIMEOUT_MS
 		local timeout_ms = math.floor(math.min(budget, deadline - deps.monotonic_ms()))
 		if timeout_ms <= 0 then
 			done(result.make("timeout"))
-		elseif not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, manual_usage, done, alive) then
-			done(result.make("error", "bad-response"))
+		else
+			local previous = sources[job.key]
+			local fallback = if mode == "panel" then {
+				after = if previous ~= nil then util.parse_iso(previous.fetched_at) else nil,
+				run = function()
+					used_cli[job.key] = true
+					claude_usage.fetch(job_deps, job.spec :: AccountSpec, timeout_ms, done, alive)
+				end,
+			} else nil
+			if manual_usage then
+				used_cli[job.key] = true
+			end
+			if not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, manual_usage, done, alive, fallback) then
+				done(result.make("error", "bad-response"))
+			end
 		end
 	end
 end

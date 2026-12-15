@@ -15,8 +15,9 @@
   arguments. Failures travel as fixed codes and log fixed lines, never
   exception text.
 - Never read, refresh or write Claude Code or Codex credentials. Read Claude
-  limits through the status line or, on manual Refresh only, the official
-  Claude Code `/usage` panel. Read Codex limits through App Server. Only the
+  limits through the status line. The official Claude Code `/usage` panel
+  is only used when the user presses Refresh or opens the AI Limits panel
+  without a current reading. Read Codex limits through App Server. Only the
   user-facing Store API key command opens a prompt to store a plugin API key.
 - A new endpoint or credential source must be added to the README's
   Permissions & privacy section.

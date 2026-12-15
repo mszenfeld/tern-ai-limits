@@ -66,21 +66,20 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
 
 ## Troubleshoot a reading
 
-- **Claude shows a last reading.** A Claude reading stops counting as current
-  after five minutes or at its reported reset, whichever comes first. Click
-  **Refresh** for an immediate `/usage` reading, or let Claude Code write a
-  new [status line reading](setup.md#automatic-claude-code-updates). If Claude
-  Code stops supplying usage, the helper leaves the last snapshot untouched.
+- **Claude is waiting for a reading.** Opening the panel checks Claude accounts
+  with no current reading. The overview hides Claude percentages after five
+  minutes or after the window resets. The widget can still show the last
+  reading. For updates while you work, set up the
+  [status line helper](setup.md#automatic-claude-code-updates).
 - **Claude says `no session`.** Claude Code reported a weekly limit but no
   five-hour limit.
 - **Codex doesn't show limits.** Check that the CLI is signed in with ChatGPT
   and that Tern can find it. See [Codex setup](setup.md#codex) for custom
   profiles and executable paths.
 - **A refresh failed.** Check **Details** for the failure and next step. AI
-  Limits keeps the last successful reading as historical data; a slow or
-  failing source doesn't hide the others. Manual attempts for the same source
-  are at least 30 seconds apart. A status line poll doesn't delay a manual
-  Claude `/usage` check.
+  Limits keeps the last successful reading but doesn't show old Claude
+  percentages in Overview. A slow or failing source doesn't hide the others.
+  Claude `/usage` attempts for the same account are at least 30 seconds apart.
 
 If you're still stuck, [open an issue](https://github.com/mszenfeld/tern-ai-limits/issues/new)
 with your macOS, Tern, and provider CLI versions and the first step that failed.

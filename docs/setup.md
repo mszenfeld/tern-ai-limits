@@ -15,11 +15,13 @@ checkout and want to switch to the installed copy, run
 ## Claude Code
 
 Sign in to Claude Code with your subscription and make sure Tern can run
-`claude` from its `PATH`. Press **Refresh** in the panel, or hover over the
-Claude widget and press **Refresh** there to read just that account.
+`claude` from its `PATH`. When you open the panel, AI Limits checks any Claude
+account that doesn't have a current reading. It uses a fresh status line
+reading if one is available, or reads Claude Code's `/usage` panel. To check
+again, press **Refresh** in the panel or on the widget for that account.
 
-On macOS this opens a short-lived Claude Code session using `/usr/bin/expect`
-and reads the official [`/usage` panel](https://code.claude.com/docs/en/commands#all-commands).
+On macOS, reading [`/usage`](https://code.claude.com/docs/en/commands#all-commands)
+opens a short-lived Claude Code session using `/usr/bin/expect`.
 It doesn't send a prompt to the model. AI Limits shows the shared five-hour
 and weekly windows, with reset times to the minute. It doesn't show
 per-model limits or extra usage from Claude Code.

@@ -756,21 +756,24 @@ function M.new(ui: UI): View
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
 		local body: { Node } = {}
+		local claude = account.vendor == "claude"
 		local stale = freshness.stale_claude(account.vendor, limits.fetched_at, f.now)
 		local current_limits = freshness.current(limits.state, stale)
 
 		local status: Node? = nil
-		if not current_limits then
-			local state = format.limit_state_text(limits, account.vendor, stale)
+		if stale and freshness.current(limits.state, false) then
+			table.insert(body, note("awaiting", T.limits.awaiting_reading))
+		elseif not current_limits then
+			local state = format.state_text(limits, "limits", account.vendor)
 			status = with(ui.badge(state.label, VIEW_TONE[state.level]), { key = "status" })
 			if state.hint ~= nil then
 				table.insert(body, note("status-hint", state.hint))
 			end
 		end
 
-		if limits.state == "no-session" then
-			local text = if stale then T.last_reading(T.no_session) else T.no_session
-			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(text, "muted") }, "muted"))
+		if limits.state == "no-session"
+			and not freshness.needs_claude_reading(limits.state, util.parse_iso(limits.fetched_at), windows, f.now) then
+			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
 		end
 		local forecasts: { { Spans } }? = nil
 		local all_elapsed = #windows > 0
@@ -779,6 +782,9 @@ function M.new(ui: UI): View
 			local elapsed = reset ~= nil and reset <= f.now
 			all_elapsed = all_elapsed and elapsed
 			local current = current_limits and not elapsed
+			if claude and not current then
+				continue
+			end
 			local pct = util.finite(window.remaining_pct)
 			local level: Level = if current then format.level(pct) else "muted"
 			local text = if pct ~= nil then T.pct_left(pct) else T.no_session
@@ -807,7 +813,7 @@ function M.new(ui: UI): View
 				with(ui.kv(forecasts), { key = "forecast" }),
 			}), { key = "reset-details", collapsible = true, collapsed = not show_reset_details }))
 		end
-		if limits.state == "ok" and #windows == 0 then
+		if limits.state == "ok" and not stale and #windows == 0 then
 			table.insert(body, note("no-windows", T.limits.no_windows))
 		elseif current_limits and all_elapsed then
 			table.insert(body, note("awaiting", T.limits.awaiting_reading))

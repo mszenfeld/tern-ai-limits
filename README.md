@@ -17,7 +17,7 @@ The panel runs in local sessions. AI Limits looks for your default profiles;
 sign in to the provider CLI with your subscription first. You don't need an
 API key to see subscription limits.
 
-- **Claude Code:** Click **Refresh** in the panel for your first reading.
+- **Claude Code:** Open the panel to get a current reading.
   For updates as you work, [set up the optional status line](docs/setup.md#automatic-claude-code-updates).
 - **Codex:** Sign in with ChatGPT in the Codex CLI. AI Limits reads your
   limits automatically.

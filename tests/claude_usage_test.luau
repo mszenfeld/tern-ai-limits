@@ -146,11 +146,59 @@ t.test("Claude /usage: targeted manual refresh works immediately after a snapsho
 	fake.check(deps)
 end)
 
-t.test("Claude /usage: an incomplete dialog times out and leaves the last reading historical", function()
+t.test("Claude on panel open: stale, elapsed and missing readings launch /usage once", function()
+	for _, case in { "stale", "elapsed", "missing" } do
+		local deps, pty, _, engine = setup()
+		if case == "elapsed" then
+			deps.files[FILE] = deps.encode_json({
+				schema = 1, observed_at = NOW - 1,
+				five_hour = { used_percentage = 78, resets_at = NOW },
+				seven_day = { used_percentage = 55, resets_at = NOW + 86400 },
+			}, false)
+		elseif case == "missing" then
+			deps.files[FILE] = nil
+		end
+		engine:refresh("due")
+		engine:refresh("panel")
+		t.truthy(engine.refreshing, case)
+		engine:refresh("panel")
+		for _ = 1, 4 do
+			next_timer(deps)
+		end
+		local reading = engine.payload.accounts[1].limits
+		t.eq(pty.calls, 1, case)
+		t.eq(reading.reading_source, "claude-usage", case)
+		t.eq(reading.windows[1].remaining_pct, 0, case)
+		t.falsy(engine.refreshing, case)
+		fake.set_now(deps, NOW + 30)
+		engine:refresh("panel")
+		t.eq(pty.calls, 1, "reopening with fresh data doesn't relaunch Claude")
+	end
+end)
+
+t.test("Claude on panel open: a queued open uses a newer local snapshot before launching the CLI", function()
+	local deps, pty, _, engine = setup()
+	local auth = deps.claude_auth[DIR]
+	deps.claude_auth[DIR] = fake.HANG
+	engine:refresh("due")
+	t.truthy(engine.refreshing)
+	engine:refresh("panel")
+	deps.files[FILE] = deps.encode_json({
+		schema = 1, observed_at = NOW - 1,
+		five_hour = { used_percentage = 62, resets_at = NOW + 1800 },
+	}, false)
+	deps.claude_auth[DIR] = auth
+	fake.release(deps, 1, auth)
+	t.falsy(engine.refreshing)
+	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 38)
+	t.eq(pty.calls, 0)
+end)
+
+t.test("Claude on panel open: an incomplete dialog times out and leaves the last reading historical", function()
 	local deps, pty, _, engine = setup()
 	engine:refresh("due")
 	pty.output = QUOTAS .. "\r\nRefreshing usage…"
-	engine:refresh("usage", "synergy")
+	engine:refresh("panel")
 	for _ = 1, 5 do
 		next_timer(deps)
 	end

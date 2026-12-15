@@ -19,4 +19,18 @@ function M.current(state: any, stale: boolean): boolean
 	return not stale and (state == "ok" or state == "no-session")
 end
 
+-- Opening the panel needs a new reading if any of its windows has reset.
+function M.needs_claude_reading(state: string?, observed: number?, windows: any, now: number): boolean
+	if observed == nil or observed > now or not M.current(state, now - observed >= CLAUDE_MAX_AGE_S)
+		or type(windows) ~= "table" or #windows == 0 then
+		return true
+	end
+	for _, window in windows do
+		if util.has_elapsed(window.reset_at, now) then
+			return true
+		end
+	end
+	return false
+end
+
 return M
