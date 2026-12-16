@@ -14,11 +14,14 @@
 - Never put tokens, keys or paths in the cache, logs, UI or a process's
   arguments. Failures travel as fixed codes and log fixed lines, never
   exception text.
-- Never read, refresh or write Claude Code or Codex credentials. Read Claude
-  limits through the status line. The official Claude Code `/usage` panel
-  is only used when the user presses Refresh or opens the AI Limits panel
-  without a current reading. Read Codex limits through App Server. Only the
-  user-facing Store API key command opens a prompt to store a plugin API key.
+- Never read, refresh or write Claude Code or Codex credentials. Use the
+  Claude Code status line when it provides a current reading. The plugin may
+  run Claude Code's official `/usage` panel when the user presses Refresh,
+  or when opening AI Limits or polling in the background if a configured
+  Claude profile has no current reading. Rate-limit background `/usage`
+  attempts per profile and never send a prompt to the model. Read Codex
+  limits through App Server. Only the user-facing Store API key command
+  opens a prompt to store a plugin API key.
 - A new endpoint or credential source must be added to the README's
   Permissions & privacy section.
 - Run `scripts/check.sh` before committing; it must pass with no luau-lsp

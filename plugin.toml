@@ -1,7 +1,7 @@
 schema = 1
 id = "ai-limits"
 name = "AI Limits"
-version = "1.0.0"
+version = "1.0.1"
 description = "Claude Code and Codex usage limits, API spend and the OpenRouter balance."
 icon = "gauge"
 host = "host.luau"

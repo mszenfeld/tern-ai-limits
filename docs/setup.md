@@ -30,7 +30,12 @@ per-model limits or extra usage from Claude Code.
 
 Claude Code sends usage data to its [status line](https://code.claude.com/docs/en/statusline#rate-limit-usage)
 after a response. The optional helper needs `jq` and saves a local reading
-for AI Limits. Background polling never opens a Claude Code session.
+for AI Limits. AI Limits checks for new readings every minute, even with
+the panel closed. On macOS, if a configured Claude profile has no current
+reading, AI Limits can read `/usage` in the background. Each profile gets
+at most one automatic `/usage` attempt per `windows` interval (five
+minutes by default). A fresh status line reading can update the widget
+without waiting for that interval.
 
 1. Find the installed helper:
 
@@ -153,8 +158,9 @@ values in seconds from 60 to 86400. These are the defaults:
 ```
 
 `windows` is for subscription limits, `costs` for API spend, and `balance`
-for OpenRouter. AI Limits checks which sources are due every minute.
-Claude Code must write a new status line reading to get a new automatic value.
+for OpenRouter. AI Limits checks which sources are due every minute. A new
+Claude Code status line reading can update the widget before the `windows`
+interval has elapsed.
 
 If a setting isn't working, open **Details** in the panel to see the field
 name and a hint. An unreadable, invalid, or oversized `config.json` (more

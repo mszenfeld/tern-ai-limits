@@ -12,10 +12,11 @@ type Deps = types.Deps
 type AccountSpec = types.AccountSpec
 type SourceResult = types.SourceResult
 type Window = { kind: string, used_pct: number, reset_at: string }
-type Options = {
+export type Options = {
 	previous: { [string]: any }?,
 	mode: types.RefreshMode,
 	on_usage: (() -> ())?,
+	snapshot: SourceResult?,
 }
 
 local claude = {}
@@ -94,6 +95,22 @@ local function read_snapshot(deps: Deps, spec: AccountSpec, now: number): Source
 	}
 end
 
+-- A snapshot written after the last poll can be read before the next login
+-- check is due. Don't retry a failed login check on the same old input.
+function claude.new_snapshot(deps: Deps, spec: AccountSpec, now: number, previous: { [string]: any }): SourceResult?
+	local snapshot = read_snapshot(deps, spec, now)
+	local observed = snapshot.observed_at
+	if observed == nil then
+		return nil
+	end
+	local attempted = util.parse_iso(previous.attempted_at)
+	local fetched = util.parse_iso(previous.fetched_at)
+	if (attempted ~= nil and observed < attempted) or (fetched ~= nil and observed <= fetched) then
+		return nil
+	end
+	return snapshot
+end
+
 local function login_digest(deps: Deps, status: { [string]: any }): string?
 	-- Older CLIs and some sessions omit these fields. Never keep either
 	-- field itself, or mistake a known organization alone for a user.
@@ -123,8 +140,10 @@ function claude.fetch(
 	end
 	local mode = if options ~= nil then options.mode else "due"
 	local previous = if options ~= nil then options.previous else nil
-	local reading = if mode == "usage" then nil else read_snapshot(deps, spec, deps.now())
-	if mode ~= "panel" and reading ~= nil and reading.observed_at == nil
+	local snapshot = if options ~= nil then options.snapshot else nil
+	local reading = if mode == "usage" then nil else snapshot or read_snapshot(deps, spec, deps.now())
+	local on_usage = if options == nil then nil else options.on_usage
+	if mode ~= "panel" and on_usage == nil and reading ~= nil and reading.observed_at == nil
 		and (previous == nil or (previous.fetched_at == nil and previous.claude_login == nil
 			and previous.claude_snapshot_after == nil)) then
 		done(reading)
@@ -184,11 +203,13 @@ function claude.fetch(
 		if reading ~= nil and after ~= nil and reading.observed_at ~= nil and reading.observed_at <= after then
 			reading = result.make("error", "claude-login-changed")
 		end
-		if mode == "panel" and reading ~= nil then
+		local needs_reading = reading ~= nil
+			and freshness.needs_claude_reading(reading.state, reading.observed_at, reading.data.windows, now)
+		if (mode == "panel" or mode == "due") and reading ~= nil then
 			local fetched = if previous == nil then nil else util.parse_iso(previous.fetched_at)
 			if previous ~= nil and fetched ~= nil and not changed
 				and not freshness.needs_claude_reading(previous.state, fetched, previous.windows, now)
-				and (reading.observed_at == nil or reading.observed_at <= fetched) then
+				and (needs_reading or (reading.observed_at ~= nil and reading.observed_at <= fetched)) then
 				complete({
 					state = previous.state,
 					observed_at = fetched,
@@ -198,10 +219,7 @@ function claude.fetch(
 			end
 		end
 
-		local on_usage = if options == nil then nil else options.on_usage
-		local need_usage = reading == nil or (mode == "panel" and on_usage ~= nil
-			and freshness.needs_claude_reading(reading.state, reading.observed_at, reading.data.windows, now))
-		if need_usage then
+		if reading == nil or (on_usage ~= nil and needs_reading) then
 			if on_usage ~= nil then
 				on_usage()
 			end

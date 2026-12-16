@@ -70,10 +70,10 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
 
 ## Troubleshoot a reading
 
-- **Claude is waiting for a reading.** Opening the panel checks Claude accounts
-  with no current reading. The overview hides Claude percentages after five
-  minutes or after the window resets. The widget can still show the last
-  reading. For updates while you work, set up the
+- **Claude is waiting for a reading.** AI Limits checks accounts in the
+  background and when you open the panel. The widget bar and Overview
+  hide Claude percentages after five minutes or after the window resets.
+  For updates while you work, set up the
   [status line helper](setup.md#automatic-claude-code-updates).
 - **Claude says `no session`.** Claude Code reported a weekly limit but no
   five-hour limit.
@@ -81,9 +81,10 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
   and that Tern can find it. See [Codex setup](setup.md#codex) for custom
   profiles and executable paths.
 - **A refresh failed.** Check **Details** for the failure and next step. AI
-  Limits keeps the last successful reading but doesn't show old Claude
-  percentages in Overview. A slow or failing source doesn't hide the others.
-  Claude `/usage` attempts for the same account are at least 30 seconds apart.
+  Limits keeps the last successful reading but doesn't show it as current.
+  A slow or failing source doesn't hide the others. Claude `/usage` attempts
+  for the same account are at least 30 seconds apart; background attempts
+  wait for the [windows interval](setup.md#change-polling-intervals).
 
 ## Report a problem
 

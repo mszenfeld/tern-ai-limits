@@ -12,11 +12,11 @@ it needs to display. There is no telemetry.
 | --- | --- |
 | Claude Code status line | The optional helper writes `ai-limits-status.json` in the Claude profile directory. The file is owner-only and contains the time, usage percentages, and reset times. It excludes session and project data. AI Limits reads only regular files up to 8 KiB. |
 | Claude Code login and plan | `claude auth status` checks the selected profile before AI Limits shows a current reading, even if you set `plan`. When the CLI returns an email and optional organization ID, AI Limits keeps a local digest to detect a changed login. It does not keep those fields or the raw output. If the CLI confirms a login change, an older status-line snapshot is ignored. The status-line data itself does not identify the account. |
-| Claude Code `/usage` | Used when you press Refresh or open the panel without a current reading. After checking the subscription login, AI Limits opens `/usage` in a private, empty directory under its plugin data folder. It accepts Claude Code's folder-trust prompt for that directory; Claude Code can remember the choice. The probe disables user hooks, MCP servers, Remote Control startup and prompt history. Claude Code handles authentication and the quota request. AI Limits parses terminal output in memory and keeps only the shared windows, reset times, read time, and recognized plan. |
+| Claude Code `/usage` | Used when you press Refresh, or when opening the panel or polling in the background if the profile has no current reading. Background attempts are limited per profile. After checking the subscription login, AI Limits opens `/usage` in a private, empty directory under its plugin data folder. It accepts Claude Code's folder-trust prompt for that directory; Claude Code can remember the choice. The probe disables user hooks, MCP servers, Remote Control startup and prompt history. Claude Code handles authentication and the quota request. AI Limits sends no model prompt, parses terminal output in memory, and keeps only the shared windows, reset times, read time, and recognized plan. |
 | Codex | AI Limits starts `codex app-server --listen stdio://` with the selected `CODEX_HOME`. It calls `account/read` without asking for a token refresh, then `account/rateLimits/read` for a ChatGPT login. Codex handles authentication and its network requests. AI Limits does not keep account identifiers or emails from the replies, start a thread, or make model requests. |
 
-To stop automatic Claude Code collection or remove the plugin, see
-[Remove AI Limits](setup.md#remove-ai-limits).
+To stop polling a Claude profile, remove it from [the accounts list](setup.md#choose-which-accounts-to-show).
+To remove the status line helper or the plugin, see [Remove AI Limits](setup.md#remove-ai-limits).
 
 ## Optional API features
 

@@ -1,5 +1,5 @@
 --!strict
--- Manual quota reads use Claude Code's own /usage dialog, never the CLI's
+-- Quota reads use Claude Code's own /usage dialog, never the CLI's
 -- credential store. Headless /usage only reports session cost and tokens.
 
 local result = require("../result")
@@ -235,9 +235,13 @@ local function probe(deps: Deps, directory: string, plan: string?, timeout_ms: n
 	end)
 end
 
+function M.available(deps: Deps): boolean
+	return deps.platform == "macos" and deps.exists("/usr/bin/expect")
+end
+
 -- The caller has already checked the subscription login for this profile.
 function M.fetch(deps: Deps, directory: string, plan: string?, timeout_ms: number, done: (SourceResult) -> (), alive: () -> boolean)
-	if deps.platform ~= "macos" or not deps.exists("/usr/bin/expect") then
+	if not M.available(deps) then
 		done(result.make("error", "claude-usage-unavailable"))
 		return
 	end

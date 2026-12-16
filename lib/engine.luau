@@ -6,12 +6,14 @@
 local cache_mod = require("./cache")
 local config = require("./config")
 local due = require("./due")
+local freshness = require("./freshness")
 local payload_mod = require("./payload")
 local result = require("./result")
 local secrets = require("./secrets")
 local types = require("./types")
 local util = require("./util")
 local claude = require("./sources/claude")
+local claude_usage = require("./sources/claude_usage")
 local codex = require("./sources/codex")
 local costs = require("./sources/costs")
 local openrouter = require("./sources/openrouter")
@@ -141,22 +143,28 @@ local function is_claude_limits(job: Job): boolean
 	return job.kind == "windows" and job.vendor == "claude"
 end
 
--- Failed manual reads preserve the last reading. A later poll must not
--- replace newer /usage data with an older (or missing) local snapshot.
+type UsageAttempt = "interactive" | "background"
+
+-- Failed /usage reads preserve the last reading as history. A later poll must
+-- not replace newer /usage data with an older (or missing) local snapshot.
 local function merge(
-	job: Job, previous: { [string]: any }?, outcome: SourceResult, attempted_at: string, manual: boolean?
+	job: Job, previous: { [string]: any }?, outcome: SourceResult, attempted_at: string, usage_attempt: UsageAttempt?
 ): { [string]: any }
 	local fetched = FETCHED_STATES[outcome.state] == true
 	local info: { [string]: any } = if type(outcome.data) == "table" then outcome.data else {}
 	local claude_limits = is_claude_limits(job)
 	local invalidated = claude_limits and info.claude_login_changed == true
 	local manual_attempt = if previous == nil then nil else previous.manual_attempted_at
-	if not manual and claude_limits and not invalidated and previous ~= nil and manual_attempt ~= nil
+	local background_attempt = if previous == nil then nil else previous.background_usage_attempted_at
+	if usage_attempt == nil and claude_limits and not invalidated and previous ~= nil
+		and (manual_attempt ~= nil or background_attempt ~= nil)
 		and outcome.reason ~= "claude-auth-unavailable" and outcome.state ~= "timeout"
 		and (previous.reading_source == "claude-usage"
 			or (not FETCHED_STATES[previous.state] and previous.reason ~= "claude-auth-unavailable")) then
 		local last_read = util.parse_iso(previous.fetched_at)
-		if last_read ~= nil and (outcome.observed_at == nil or outcome.observed_at <= last_read) then
+		local now = util.parse_iso(attempted_at)
+		if last_read ~= nil and now ~= nil and last_read <= now
+			and (outcome.observed_at == nil or outcome.observed_at <= last_read) then
 			local kept = table.clone(previous)
 			kept.attempted_at = attempted_at
 			kept.claude_login = info.claude_login or previous.claude_login
@@ -167,7 +175,7 @@ local function merge(
 		then cache_mod.LIMIT_FIELDS
 		elseif job.kind == "costs" then cache_mod.CREDIT_FIELDS
 		else cache_mod.BALANCE_FIELDS
-	local carry = not invalidated and ((manual and not fetched) or outcome.state == "timeout"
+	local carry = not invalidated and ((usage_attempt ~= nil and not fetched) or outcome.state == "timeout"
 		or (outcome.state == "error" and outcome.reason ~= nil and CARRY_REASONS[outcome.reason] == true))
 	local data = info
 	if carry and previous ~= nil and previous.fetched_at ~= nil then
@@ -184,13 +192,14 @@ local function merge(
 		fetched_at = if outcome.observed_at ~= nil then util.iso_utc(outcome.observed_at) else attempted_at
 	end
 	if claude_limits then
-		record.manual_attempted_at = if manual then attempted_at elseif invalidated then nil else manual_attempt
+		record.manual_attempted_at = if usage_attempt == "interactive" then attempted_at elseif invalidated then nil else manual_attempt
+		record.background_usage_attempted_at = if usage_attempt == "background" then attempted_at else background_attempt
 		record.claude_login = info.claude_login
 		record.claude_snapshot_after = info.claude_snapshot_after
 		if not invalidated and previous ~= nil then
 			record.claude_login = record.claude_login or previous.claude_login
 			record.claude_snapshot_after = record.claude_snapshot_after or previous.claude_snapshot_after
-			if manual and record.plan == nil then
+			if usage_attempt ~= nil and record.plan == nil then
 				record.plan = previous.plan
 			end
 		end
@@ -218,11 +227,9 @@ local function start_job(
 	now: number,
 	auto_openrouter: boolean,
 	openrouter_key: types.KeyRef?,
-	mode: RefreshMode,
 	done: (SourceResult) -> (),
 	alive: () -> boolean,
-	previous: { [string]: any }?,
-	on_usage: (() -> ())?
+	claude_options: claude.Options?
 )
 	local spec = job.spec
 	if job.kind == "balance" then
@@ -232,7 +239,7 @@ local function start_job(
 	elseif job.kind == "costs" then
 		costs.fetch(deps, spec, timeout_ms, now, done, alive)
 	elseif spec.vendor == "claude" then
-		claude.fetch(deps, spec, timeout_ms, done, alive, { mode = mode, previous = previous, on_usage = on_usage })
+		claude.fetch(deps, spec, timeout_ms, done, alive, claude_options)
 	else
 		codex.fetch(deps, spec, timeout_ms, done, alive)
 	end
@@ -313,9 +320,18 @@ local function save(self: Engine, c: Cache)
 	end
 end
 
-local function usage_due(record: { [string]: any }?, now: number): boolean
-	local attempted = if record == nil then nil else util.parse_iso(record.manual_attempted_at)
-	return attempted == nil or due.attempt_is_due(attempted, now, due.REFRESH_FLOOR_S)
+local function usage_due(record: { [string]: any }?, now: number, interval: number): boolean
+	if record == nil then
+		return true
+	end
+	local manual = util.parse_iso(record.manual_attempted_at)
+	local background = util.parse_iso(record.background_usage_attempted_at)
+	return (manual == nil or due.attempt_is_due(manual, now, interval))
+		and (background == nil or due.attempt_is_due(background, now, interval))
+end
+
+local function background_usage_due(self: Engine, record: { [string]: any }?, now: number): boolean
+	return usage_due(record, now, self.settings.intervals.windows) and claude_usage.available(self.deps)
 end
 
 local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: number, mode: RefreshMode): boolean
@@ -324,11 +340,18 @@ local function is_due(self: Engine, job: Job, record: { [string]: any }?, now: n
 	end
 	if is_claude_limits(job) then
 		if mode == "usage" then
-			return usage_due(record, now)
+			return usage_due(record, now, due.REFRESH_FLOOR_S)
 		end
 		if self.unchecked_claude[job.key] then
 			return true
 		end
+	end
+	-- A previously usable Claude reading can expire before its next regular
+	-- poll. Failed reads still wait for the usual interval or a newer snapshot.
+	if mode == "due" and is_claude_limits(job) and record ~= nil and FETCHED_STATES[record.state]
+		and freshness.needs_claude_reading(record.state, util.parse_iso(record.fetched_at), record.windows, now)
+		and background_usage_due(self, record, now) then
+		return true
 	end
 	local poll_mode: RefreshMode = if mode == "usage" then "force" else mode
 	local settings = self.settings
@@ -389,12 +412,25 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 	local sources = current.sources
 
 	local due_jobs: { Job } = {}
+	local new_snapshots: { [string]: SourceResult }? = nil
 	local refreshing_limits: { [string]: boolean }? = nil
 	for _, job in jobs do
-		if account_id ~= nil and (job.spec == nil or job.spec.id ~= account_id) then
+		local spec = job.spec
+		if account_id ~= nil and (spec == nil or spec.id ~= account_id) then
 			continue
 		end
-		if is_due(self, job, sources[job.key], now, mode) then
+		local previous = sources[job.key]
+		local due_for_poll = is_due(self, job, previous, now, mode)
+		local snapshot: SourceResult? = nil
+		if not due_for_poll and mode == "due" and is_claude_limits(job) and spec ~= nil and previous ~= nil then
+			snapshot = claude.new_snapshot(deps, spec, now, previous)
+			if snapshot ~= nil then
+				local collected = new_snapshots or {}
+				collected[job.key] = snapshot
+				new_snapshots = collected
+			end
+		end
+		if due_for_poll or snapshot ~= nil then
 			table.insert(due_jobs, job)
 			if job.kind == "windows" and job.spec ~= nil then
 				local included = refreshing_limits or {}
@@ -424,7 +460,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 	local deadline = deps.monotonic_ms() + REFRESH_BUDGET_MS
 	local pending = #due_jobs
 	local results: { [string]: SourceResult } = {}
-	local used_cli: { [string]: boolean } = {}
+	local usage_attempts: { [string]: UsageAttempt } = {}
 	local finished = false
 	local auto_openrouter = self.settings.openrouter == nil
 	local openrouter_key = (self.settings.keys or {})[openrouter.KEY_NAME]
@@ -454,7 +490,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 					end
 					self.openrouter_available = outcome.reason ~= "openrouter-key-missing"
 				end
-				local record = merge(job, sources[job.key], outcome, attempted_at, used_cli[job.key])
+				local record = merge(job, sources[job.key], outcome, attempted_at, usage_attempts[job.key])
 				record.binding = self.bindings[job.key]
 				sources[job.key] = record
 				self.unchecked_claude[job.key] = nil
@@ -508,22 +544,29 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 			end)
 		end
 
-		local manual_usage = mode == "usage" and is_claude_limits(job)
-		local budget = if manual_usage or mode == "panel" then USAGE_TIMEOUT_MS else SOURCE_TIMEOUT_MS
+		local claude_limits = is_claude_limits(job)
+		local previous = sources[job.key]
+		local manual_usage = claude_limits and mode == "usage"
+		local panel_usage = mode == "panel" and usage_due(previous, now, due.REFRESH_FLOOR_S)
+		local background_usage = claude_limits and mode == "due" and background_usage_due(self, previous, now)
+		local budget = if manual_usage or panel_usage or background_usage then USAGE_TIMEOUT_MS else SOURCE_TIMEOUT_MS
 		local timeout_ms = math.floor(math.min(budget, deadline - deps.monotonic_ms()))
 		if timeout_ms <= 0 then
 			done(result.make("timeout"))
 		else
-			local previous = sources[job.key]
-			local on_usage = if mode == "panel" and usage_due(previous, now)
-				then function()
-					used_cli[job.key] = true
-				end
-				else nil
+			local on_usage = if panel_usage or background_usage then function()
+				usage_attempts[job.key] = if background_usage then "background" else "interactive"
+			end else nil
 			if manual_usage then
-				used_cli[job.key] = true
+				usage_attempts[job.key] = "interactive"
 			end
-			if not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, mode, done, alive, previous, on_usage) then
+			local claude_options: claude.Options? = if claude_limits then {
+				mode = mode,
+				previous = previous,
+				on_usage = on_usage,
+				snapshot = if new_snapshots ~= nil then new_snapshots[job.key] else nil,
+			} else nil
+			if not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive, claude_options) then
 				done(result.make("error", "bad-response"))
 			end
 		end

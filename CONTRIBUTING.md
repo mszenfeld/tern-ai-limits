@@ -65,15 +65,14 @@ features turned off.
    (`git rev-parse HEAD`); note any local changes. If testing a Git-installed
    copy instead, record its installed commit from the install output or
    `ai-limits/.tern-origin.json` under `tern plugin dir`.
-2. With no fresh Claude snapshot or current reading for the test profile,
-   open **AI Limits: Show limits**. Confirm that the panel gets the
-   Claude Code `/usage` reading and shows the available windows and reset
-   times.
+2. Add widgets for two Claude subscription test profiles. With no current
+   readings, leave the panel closed and let AI Limits refresh in the
+   background. Confirm that both widgets show fresh `/usage` readings.
 3. Set up the [status line helper](docs/setup.md#automatic-claude-code-updates).
    For a link, use the helper in the checkout, not under `tern plugin dir`.
-   Once the earlier reading is stale, let Claude Code finish a response and
-   reopen the panel. Confirm that it uses the fresh status line reading
-   without another `/usage` session.
+   With the panel closed, let Claude Code finish a response. Confirm that
+   the widget picks up the new status line reading on the next background
+   check, without waiting for the `windows` interval.
 4. Sign in to Codex with ChatGPT and confirm that the panel shows its reported
    subscription limits and reset times.
 5. Press `r` in the panel. Add the account widgets, hover a widget and use its

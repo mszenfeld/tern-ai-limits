@@ -1,6 +1,5 @@
 --!strict
--- Claude reads a local snapshot. Another attempt to read that file does not
--- make its percentages current; only the observation time can do that.
+-- Only the observation time makes a Claude reading current.
 
 local util = require("./util")
 
@@ -12,14 +11,14 @@ function M.stale_claude(vendor: any, fetched_at: any, now: number): boolean
 		return false
 	end
 	local observed = util.parse_iso(fetched_at)
-	return observed ~= nil and now - observed >= CLAUDE_MAX_AGE_S
+	return observed ~= nil and (observed > now or now - observed >= CLAUDE_MAX_AGE_S)
 end
 
 function M.current(state: any, stale: boolean): boolean
 	return not stale and (state == "ok" or state == "no-session")
 end
 
--- Opening the panel needs a new reading if any of its windows has reset.
+-- A reset in any window calls for a new reading.
 function M.needs_claude_reading(state: string?, observed: number?, windows: any, now: number): boolean
 	if observed == nil or observed > now or not M.current(state, now - observed >= CLAUDE_MAX_AGE_S)
 		or type(windows) ~= "table" or #windows == 0 then

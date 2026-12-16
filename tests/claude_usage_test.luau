@@ -2,13 +2,17 @@
 local fake = require("./support/fake")
 local t = require("./support/t")
 local engine_mod = require("../lib/engine")
+local format = require("../lib/format")
 local screen = require("../lib/usage_screen")
 local usage = require("../lib/sources/claude_usage")
 local util = require("../lib/util")
+local widgets = require("../lib/widgets")
 
 local NOW = util.parse_iso("2026-12-31T23:50:00Z") :: number
 local DIR = "/home/test/synergy"
+local DEFAULT = "/home/test/.claude"
 local FILE = DIR .. "/ai-limits-status.json"
+local OTHER_FILE = DEFAULT .. "/ai-limits-status.json"
 local QUOTAS = table.concat({
 	"Current session", "████████ 100%used", "Resets 12:20am (UTC) · 4h 30m of 5h", "",
 	"Current week (all models)", "████ 55% used", "Resets Jan 3 at 9am (UTC) · day 5 of 7", "",
@@ -27,8 +31,16 @@ local function next_timer(deps: any)
 	next.fn()
 end
 
-local function setup(default_profile: boolean?)
-	local dir = if default_profile then "/home/test/.claude" else DIR
+local function write_snapshot(deps: any, file: string, observed: number, used: number, reset: number?)
+	deps.files[file] = deps.encode_json({
+		schema = 1,
+		observed_at = observed,
+		five_hour = { used_percentage = used, resets_at = reset or NOW + 1800 },
+	}, false)
+end
+
+local function setup(default_profile: boolean?, windows: number?)
+	local dir = if default_profile then DEFAULT else DIR
 	local deps = fake.deps({
 		now = NOW,
 		platform = "macos",
@@ -42,21 +54,21 @@ local function setup(default_profile: boolean?)
 			{ id = "other", vendor = "claude", label = "Other" },
 		},
 		openrouter = false,
+		intervals = if windows then { windows = windows } else nil,
 	})
-	deps.files[dir .. "/ai-limits-status.json"] = deps.encode_json({
-		schema = 1,
-		observed_at = NOW - 360,
-		five_hour = { used_percentage = 78, resets_at = NOW + 1800 },
-	}, false)
+	write_snapshot(deps, dir .. "/ai-limits-status.json", NOW - 360, 78)
 	local pty = {
 		calls = 0,
 		controls = {} :: { string },
+		profiles = {} :: { string },
+		outputs = {} :: { [string]: string },
 		startup = "Quick safety check:\r\n  Yes, I trust this folder\r\n❯ No, exit",
 		output = QUOTAS,
 	}
 	deps.spawn = function(argv, opts)
 		t.eq(argv, { "/usr/bin/expect", "-N", "-n", "scripts/claude-usage.exp" })
-		t.eq(opts.env.CLAUDE_CONFIG_DIR, if default_profile then "" else DIR)
+		local profile = opts.env.CLAUDE_CONFIG_DIR
+		table.insert(pty.profiles, profile)
 		pty.calls += 1
 		opts.stdout(pty.startup)
 		return {
@@ -67,7 +79,7 @@ local function setup(default_profile: boolean?)
 				elseif command == "enter\n" then
 					opts.stdout('❯ Try "edit a file"')
 				elseif command == "usage\n" then
-					opts.stdout(pty.output)
+					opts.stdout(pty.outputs[profile] or pty.output)
 				elseif command == "quit\n" then
 					opts.exit(0)
 				end
@@ -108,16 +120,157 @@ t.test("Claude /usage: incomplete, refreshing and erased values cannot become re
 	t.eq(windows[1].used_pct, 80, "a redraw replaces the earlier value")
 end)
 
+t.test("Claude background polling: new profile readings reach the widgets before the windows interval", function()
+	local deps, pty, _, engine = setup()
+	deps.claude_auth[DEFAULT] = deps.claude_auth[DIR]
+	local function widget(id: string)
+		return widgets.view(engine.payload, id, format.new(deps.now(), deps.localtime))
+	end
+	write_snapshot(deps, FILE, NOW - 120, 78)
+	write_snapshot(deps, OTHER_FILE, NOW - 120, 95)
+	engine:refresh("due")
+	t.eq(widget("synergy").text, "Synergy 22%")
+	t.eq(widget("other").text, "Other 5%")
+
+	-- Claude wrote the reading in the same second as the previous poll.
+	write_snapshot(deps, FILE, NOW, 62)
+	fake.set_now(deps, NOW + 60)
+	engine:refresh("due")
+	t.eq(widget("synergy").value, 0.38)
+	t.eq(engine.payload.accounts[1].limits.fetched_at, util.iso_utc(NOW))
+	t.eq(widget("other").text, "Other 5%")
+
+	fake.set_now(deps, NOW + 120)
+	write_snapshot(deps, OTHER_FILE, NOW + 90, 100)
+	engine:refresh("due")
+	t.eq(widget("synergy").value, 0.38)
+	t.eq(widget("other").value, 0)
+	t.eq(#deps.calls.run, 4, "an unchanged snapshot doesn't recheck login before the interval")
+	t.eq(pty.calls, 0, "current status-line readings don't open Claude")
+	fake.check(deps)
+end)
+
+t.test("Claude background polling: cold start and an expired snapshot refresh both widgets independently", function()
+	for _, case in { "stale", "reset" } do
+		local deps, pty, _, engine = setup()
+		deps.claude_auth[DEFAULT] = deps.claude_auth[DIR]
+		pty.startup = '❯ Try "edit a file"'
+		pty.outputs[""] = (string.gsub(QUOTAS, "100%%used", "30%%used", 1))
+		if case == "reset" then
+			write_snapshot(deps, FILE, NOW - 1, 78, NOW)
+		end
+
+		engine:refresh("due")
+		for _ = 1, 4 do
+			next_timer(deps)
+		end
+		t.eq(pty.profiles, { DIR, "" }, case)
+		local f = format.new(NOW, deps.localtime)
+		t.eq(widgets.view(engine.payload, "synergy", f).text, "Synergy 0%", case)
+		t.eq(widgets.view(engine.payload, "other", f).text, "Other 45%", case)
+		for _, account in engine.payload.accounts do
+			t.eq(account.limits.reading_source, "claude-usage", case)
+			t.eq(account.limits.fetched_at, util.iso_utc(NOW), case)
+		end
+
+		fake.set_now(deps, NOW + 60)
+		engine:refresh("due")
+		t.eq(pty.calls, 2, "visible readings don't need another usage probe")
+		fake.check(deps)
+	end
+end)
+
+t.test("Claude background polling: a failed usage attempt survives reload and doesn't delay another profile", function()
+	local deps, pty, store, engine = setup()
+	write_snapshot(deps, FILE, NOW - 240, 78)
+	write_snapshot(deps, OTHER_FILE, NOW - 180, 95)
+	deps.claude_auth[DEFAULT] = deps.claude_auth[DIR]
+	pty.startup = '❯ Try "edit a file"'
+	pty.outputs[DIR] = QUOTAS .. "\r\nRefreshing usage…"
+
+	engine:refresh("due")
+	fake.set_now(deps, NOW + 60)
+	engine:refresh("due")
+	for _ = 1, 3 do
+		next_timer(deps)
+	end
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.state, "timeout")
+	t.eq(limits.fetched_at, util.iso_utc(NOW - 240), "the failed probe cannot replace the last observation")
+	t.eq(widgets.view(engine.payload, "synergy", format.new(deps.now(), deps.localtime)).value, nil)
+	t.eq(pty.profiles, { DIR })
+
+	fake.set_now(deps, NOW + 120)
+	local restarted = engine_mod.Engine.new(deps, store)
+	restarted:refresh("due")
+	for _ = 1, 2 do
+		next_timer(deps)
+	end
+	t.eq(pty.profiles, { DIR, "" }, "the failure cooldown survives reload and applies only to Synergy")
+	t.eq(restarted.payload.accounts[2].limits.reading_source, "claude-usage")
+
+	-- A status-line update can still arrive during the cooldown. Its own
+	-- poll time must not delay the next /usage once that reading resets.
+	write_snapshot(deps, FILE, NOW + 150, 62, NOW + 240)
+	fake.set_now(deps, NOW + 180)
+	restarted:refresh("due")
+	t.eq(restarted.payload.accounts[1].limits.windows[1].remaining_pct, 38)
+	fake.set_now(deps, NOW + 300)
+	restarted:refresh("due")
+	t.eq(pty.profiles, { DIR, "" })
+	t.eq(widgets.view(restarted.payload, "synergy", format.new(deps.now(), deps.localtime)).value, nil)
+
+	pty.outputs[DIR] = nil
+	fake.set_now(deps, NOW + 360)
+	restarted:refresh("due")
+	for _ = 1, 2 do
+		next_timer(deps)
+	end
+	t.eq(pty.profiles, { DIR, "", DIR }, "retry the failed profile at its own interval")
+	t.eq(restarted.payload.accounts[1].limits.reading_source, "claude-usage")
+	t.eq(restarted.payload.accounts[1].limits.fetched_at, util.iso_utc(NOW + 360))
+	fake.check(deps)
+end)
+
+t.test("Claude background polling: an early snapshot is not published when login verification fails", function()
+	local deps, pty, _, engine = setup(nil, 240)
+	write_snapshot(deps, FILE, NOW - 10, 78)
+	engine:refresh("due")
+	write_snapshot(deps, FILE, NOW + 30, 62)
+	local auth = deps.claude_auth[DIR]
+	deps.claude_auth[DIR] = { status = 127 }
+	fake.set_now(deps, NOW + 60)
+	engine:refresh("due")
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.reason, "claude-auth-unavailable")
+	t.eq(limits.fetched_at, util.iso_utc(NOW - 10))
+	t.eq(limits.windows[1].remaining_pct, 22)
+
+	deps.claude_auth[DIR] = auth
+	fake.set_now(deps, NOW + 120)
+	engine:refresh("due")
+	t.eq(engine.payload.accounts[1].limits, limits, "retry the unchanged input at the regular interval")
+
+	fake.set_now(deps, NOW + 300)
+	engine:refresh("due")
+	t.eq(engine.payload.accounts[1].limits.fetched_at, util.iso_utc(NOW + 30))
+	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 38)
+	t.eq(pty.calls, 0)
+	fake.check(deps)
+end)
+
 t.test("Claude /usage: targeted manual refresh works immediately after a snapshot poll", function()
 	local deps, pty, store, engine = setup()
+	write_snapshot(deps, FILE, NOW - 30, 78)
 	engine:refresh("due")
-	t.eq(pty.calls, 0, "automatic polling never opens the CLI")
+	t.eq(pty.calls, 0, "the current snapshot doesn't need /usage")
 	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 22)
 	engine:refresh("usage", "synergy")
 	for _ = 1, 4 do
 		next_timer(deps)
 	end
 	t.eq(pty.controls, { "up\n", "enter\n", "usage\n", "quit\n" })
+	t.eq(pty.profiles, { DIR })
 	local reading = engine.payload.accounts[1].limits
 	t.eq(reading.reading_source, "claude-usage")
 	t.eq(reading.windows[1].remaining_pct, 0)
@@ -140,9 +293,10 @@ t.test("Claude /usage: targeted manual refresh works immediately after a snapsho
 		five_hour = { used_percentage = 94, resets_at = NOW + 1800 },
 	}, false)
 	fake.set_now(deps, NOW + 60)
-	engine:refresh("force")
+	engine:refresh("due")
 	t.eq(engine.payload.accounts[1].limits.reading_source, nil)
-	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 6, "a newer status line reading resumes normal polling")
+	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 6, "a new snapshot replaces the manual read on the next background check")
+	t.eq(pty.calls, 1)
 	fake.check(deps)
 end)
 
@@ -158,7 +312,7 @@ t.test("Claude on panel open: stale, elapsed and missing readings launch /usage 
 		elseif case == "missing" then
 			deps.files[FILE] = nil
 		end
-		engine:refresh("due")
+		engine:refresh("force")
 		engine:refresh("panel")
 		t.truthy(engine.refreshing, case)
 		engine:refresh("panel")
@@ -180,7 +334,7 @@ t.test("Claude on panel open: a queued open uses a newer local snapshot before l
 	local deps, pty, _, engine = setup()
 	local auth = deps.claude_auth[DIR]
 	deps.claude_auth[DIR] = fake.HANG
-	engine:refresh("due")
+	engine:refresh("force")
 	t.truthy(engine.refreshing)
 	engine:refresh("panel")
 	deps.files[FILE] = deps.encode_json({
@@ -196,7 +350,7 @@ end)
 
 t.test("Claude on panel open: an incomplete dialog times out and leaves the last reading historical", function()
 	local deps, pty, _, engine = setup()
-	engine:refresh("due")
+	engine:refresh("force")
 	pty.output = QUOTAS .. "\r\nRefreshing usage…"
 	engine:refresh("panel")
 	for _ = 1, 5 do
@@ -219,6 +373,7 @@ t.test("Claude /usage: the implicit profile starts like plain Claude even with a
 		next_timer(deps)
 	end
 	t.eq(deps.calls.run[1].argv, { "env", "-u", "CLAUDE_CONFIG_DIR", "claude", "auth", "status" })
+	t.eq(pty.profiles, { "" })
 	t.eq(pty.controls, { "usage\n", "quit\n" })
 	t.eq(engine.payload.accounts[1].limits.windows[1].remaining_pct, 0)
 end)

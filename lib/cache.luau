@@ -20,7 +20,7 @@ end
 cache.COMMON_FIELDS = set({ "vendor", "binding", "state", "reason", "http_status", "attempted_at", "fetched_at" })
 cache.LIMIT_FIELDS = set({
 	"plan", "windows", "banked_resets", "codex_credits", "reading_source", "manual_attempted_at",
-	"claude_login", "claude_snapshot_after",
+	"background_usage_attempted_at", "claude_login", "claude_snapshot_after",
 })
 cache.CREDIT_FIELDS = set({
 	"provider",
@@ -91,6 +91,9 @@ function cache.safe(raw: any): Cache
 		end
 		if safe.vendor ~= "claude" or util.parse_iso(safe.manual_attempted_at) == nil then
 			safe.manual_attempted_at = nil
+		end
+		if safe.vendor ~= "claude" or util.parse_iso(safe.background_usage_attempted_at) == nil then
+			safe.background_usage_attempted_at = nil
 		end
 		if safe.vendor ~= "claude" or not util.is_binding(safe.claude_login) then
 			safe.claude_login = nil
