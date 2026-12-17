@@ -9,7 +9,7 @@ local util = require("../util")
 
 type Deps = types.Deps
 type SourceResult = types.SourceResult
-type Window = { kind: string, used_pct: number, reset_at: string }
+type Window = { kind: string, used_pct: number, reset_at: string? }
 
 local SECONDS_PER_DAY = 86400
 local HOURS_5 = 5 * 3600
@@ -69,10 +69,15 @@ function M.windows(rows: { [number]: string }, now: number): { Window }?
 		if string.find(row, "refreshing usage", 1, true) or string.find(row, "failed to load usage", 1, true) then
 			return nil
 		elseif row == "current session" or row == "current week" or row == "current week (all models)" then
-			if kind ~= nil then
+			local next_kind = if row == "current session" then "session" else "week"
+			-- Claude can omit the session reset. Only a following shared week
+			-- closes that section; a truncated screen must still wait for more.
+			if kind == "session" and used ~= nil and next_kind == "week" and session == nil then
+				session = { kind = "session", used_pct = used }
+			elseif kind ~= nil then
 				return nil
 			end
-			kind = if row == "current session" then "session" else "week"
+			kind = next_kind
 			used = nil
 		elseif kind ~= nil and row ~= "" then
 			if used == nil then
@@ -231,7 +236,8 @@ local function probe(deps: Deps, directory: string, plan: string?, timeout_ms: n
 		return
 	end
 	deadline = deps.after(timeout_ms, function()
-		finish(result.make("timeout"))
+		local reason = if phase == "prompt" then "claude-startup-timeout" else "claude-usage-timeout"
+		finish(result.make("timeout", reason))
 	end)
 end
 

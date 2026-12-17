@@ -156,6 +156,18 @@ t.test("format: every reason has its hint", function()
 	t.eq(f.state_text({ state = "timeout", reason = "keychain-timeout" }, "limits", "codex").hint, format.text.hint.timeout)
 end)
 
+t.test("format: Claude timeouts name the operation that did not finish", function()
+	for reason, operation in {
+		["claude-auth-timeout"] = "login",
+		["claude-startup-timeout"] = "prompt",
+		["claude-usage-timeout"] = "/usage",
+	} do
+		local state = f.state_text({ state = "timeout", reason = reason }, "limits", "claude")
+		t.truthy(string.find(state.hint, operation, 1, true), reason)
+	end
+	t.eq(f.state_text({ state = "timeout" }, "limits", "claude").hint, format.text.hint.timeout)
+end)
+
 t.test("format: a rejected key names the key its source needs", function()
 	local rejected = { state = "error", reason = "key-rejected", http_status = 401 }
 	local function hint(kind: string, vendor: string?, source: any?): string?

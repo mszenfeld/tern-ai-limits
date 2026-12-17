@@ -157,7 +157,7 @@ function claude.fetch(
 		end
 		local remaining = timeout_ms - (deps.monotonic_ms() - start)
 		if auth.timed_out or remaining <= 0 then
-			done(result.make("timeout"))
+			done(result.make("timeout", "claude-auth-timeout"))
 			return
 		end
 		local decoded = false

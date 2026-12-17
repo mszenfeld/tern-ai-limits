@@ -1,7 +1,7 @@
 {
   "kind": "ai-limits/status",
   "schema": 1,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "generated_at": "2026-11-02T13:49:00Z",
   "updated_at": "2026-11-02T13:49:00Z",
   "attempted_at": "2026-11-02T13:49:00Z",

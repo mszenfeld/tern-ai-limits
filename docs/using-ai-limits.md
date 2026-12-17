@@ -77,11 +77,16 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
   [status line helper](setup.md#automatic-claude-code-updates).
 - **Claude says `no session`.** Claude Code reported a weekly limit but no
   five-hour limit.
+- **The session percentage has no reset time.** Claude Code can show both
+  percentages but only the weekly reset. AI Limits shows both readings and
+  leaves the session reset and its forecast blank.
 - **Codex doesn't show limits.** Check that the CLI is signed in with ChatGPT
   and that Tern can find it. See [Codex setup](setup.md#codex) for custom
   profiles and executable paths.
-- **A refresh failed.** Check **Details** for the failure and next step. AI
-  Limits keeps the last successful reading but doesn't show it as current.
+- **A refresh failed.** Check **Details** for the failure and next step.
+  Claude timeouts can occur during the login check, while waiting for the
+  prompt, or while reading `/usage`. AI Limits keeps the last successful
+  reading but doesn't show it as current.
   A slow or failing source doesn't hide the others. Claude `/usage` attempts
   for the same account are at least 30 seconds apart; background attempts
   wait for the [windows interval](setup.md#change-polling-intervals).

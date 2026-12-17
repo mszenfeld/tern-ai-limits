@@ -19,6 +19,12 @@ local QUOTAS = table.concat({
 	"Current week (Fable)", "████ 27% used", "Resets Jan 4 at 10am (UTC)",
 }, "\r\n")
 
+local NO_SESSION_RESET = table.concat({
+	"Current session", "██ 12% used", "",
+	"Current week (all models)", "████ 100% used", "Resets Jan 3 at 9am (UTC) · day 5 of 7", "",
+	"Current week (Fable)", "██ 27% used", "Resets Jan 4 at 10am (UTC)",
+}, "\r\n")
+
 local function next_timer(deps: any)
 	local next = nil
 	for _, timer in deps.timers do
@@ -110,6 +116,23 @@ t.test("Claude /usage: parse the rendered shared windows and year rollover, not 
 	t.eq(read_terminal("Current session\r\n3% used\r\nResets 12:20am (UTC)", NOW + 1800), nil, "do not roll an elapsed 5-hour window into tomorrow")
 end)
 
+t.test("Claude /usage: a complete shared week closes a session with no reset line", function()
+	t.eq(read_terminal(NO_SESSION_RESET), {
+		{ kind = "session", used_pct = 12 },
+		{ kind = "week", used_pct = 100, reset_at = "2027-01-03T09:00:00Z" },
+	})
+	for _, partial in {
+		"Current session\r\n12% used\r\nCurrent week\r\n100% used",
+		"Current session\r\n12% used\r\nCurrent week (Fable)\r\n27% used\r\nResets Jan 4 at 10am (UTC)",
+		"Current session\r\n12% used\r\nCurrent session\r\n" .. QUOTAS,
+		"Current session\r\n12% used\r\nResets 12:20am (PST)\r\nCurrent week\r\n100% used\r\nResets Jan 3 at 9am (UTC)",
+		NO_SESSION_RESET .. "\r\nRefreshing usage…",
+		NO_SESSION_RESET .. "\r\nFailed to load usage",
+	} do
+		t.eq(read_terminal(partial), nil)
+	end
+end)
+
 t.test("Claude /usage: incomplete, refreshing and erased values cannot become readings", function()
 	t.eq(read_terminal(QUOTAS .. "\r\nRefreshing usage…"), nil)
 	t.eq(read_terminal(QUOTAS .. "\r\nFailed to load usage"), nil)
@@ -178,6 +201,41 @@ t.test("Claude background polling: cold start and an expired snapshot refresh bo
 		t.eq(pty.calls, 2, "visible readings don't need another usage probe")
 		fake.check(deps)
 	end
+end)
+
+t.test("Claude /usage: a missing session reset no longer stalls Synergy or the other widget", function()
+	local deps, pty, store, engine = setup()
+	deps.claude_auth[DEFAULT] = deps.claude_auth[DIR]
+	pty.startup = '❯ Try "edit a file"'
+	pty.outputs[DIR] = NO_SESSION_RESET
+	pty.outputs[""] = "Current week\r\n45% left\r\nResets Jan 4 at 10am (UTC)"
+	engine:refresh("due")
+	for _ = 1, 4 do
+		next_timer(deps)
+	end
+	t.falsy(engine.refreshing, "finish on the rendered values, not the deadline")
+	t.eq(fake.pending_timers(deps), 0)
+	local f = format.new(NOW, deps.localtime)
+	t.eq(widgets.view(engine.payload, "synergy", f).text, "Synergy 0%")
+	t.eq(widgets.view(engine.payload, "other", f).text, "Other 45%")
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.state, "ok")
+	t.eq(limits.reading_source, "claude-usage")
+	t.eq(limits.windows[1].remaining_pct, 88)
+	t.eq(limits.windows[1].reset_at, nil)
+	t.eq(engine.payload.summary.next_reset.kind, "week")
+	t.eq(store.saved().sources["synergy:limits"].windows[2].used_pct, 100)
+
+	fake.set_now(deps, NOW + 60)
+	engine:refresh("due")
+	t.eq(pty.profiles, { DIR, "" }, "no extra probe while the reading is fresh")
+	engine:refresh("usage", "synergy")
+	next_timer(deps)
+	next_timer(deps)
+	t.falsy(engine.refreshing)
+	t.eq(engine.payload.accounts[1].limits.fetched_at, util.iso_utc(NOW + 60))
+	t.eq(pty.profiles, { DIR, "", DIR })
+	fake.check(deps)
 end)
 
 t.test("Claude background polling: a failed usage attempt survives reload and doesn't delay another profile", function()
@@ -359,10 +417,30 @@ t.test("Claude on panel open: an incomplete dialog times out and leaves the last
 	local limits = engine.payload.accounts[1].limits
 	t.falsy(engine.refreshing)
 	t.eq(limits.state, "timeout")
+	t.eq(limits.reason, "claude-usage-timeout")
 	t.eq(limits.fetched_at, util.iso_utc(NOW - 360))
 	t.eq(limits.windows[1].remaining_pct, 22)
 	t.eq(engine.payload.summary.tightest, nil, "last reading is not shown as current")
 	t.eq(pty.controls[#pty.controls], "quit\n")
+end)
+
+t.test("Claude /usage: distinguish a login timeout from a missing terminal prompt", function()
+	local deps, pty, _, engine = setup()
+	local auth = deps.claude_auth[DIR]
+	deps.claude_auth[DIR] = { timed_out = true }
+	engine:refresh("usage", "synergy")
+	t.eq(engine.payload.accounts[1].limits.reason, "claude-auth-timeout")
+	t.eq(pty.calls, 0)
+
+	deps.claude_auth[DIR] = auth
+	pty.startup = "Loading…"
+	fake.set_now(deps, NOW + 30)
+	engine:refresh("usage", "synergy")
+	next_timer(deps)
+	next_timer(deps)
+	t.eq(engine.payload.accounts[1].limits.reason, "claude-startup-timeout")
+	t.eq(pty.controls, { "quit\n" })
+	fake.check(deps)
 end)
 
 t.test("Claude /usage: the implicit profile starts like plain Claude even with an inherited override", function()
