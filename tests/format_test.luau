@@ -301,6 +301,27 @@ t.test("format: API spend names the cycle it covers; zero is an amount, kept rea
 	)
 end)
 
+t.test("format: daily spend is dated by UTC day and marks the days before the cycle", function()
+	local function record(daily: { number }, cycle_start: string?): any
+		return { daily_from = "2026-10-30T00:00:00Z", daily_usd = daily, cycle_start = cycle_start }
+	end
+	t.eq(format.daily_spend(record({ 2, 0, 1234.5, -1 }, "2026-11-01T00:00:00Z")), {
+		period = "by day (UTC), Oct 30 – Nov 2",
+		days = {
+			{ amount = 2, title = "Fri, Oct 30 · $2.00 · before this cycle", earlier = true },
+			{ amount = 0, title = "Sat, Oct 31 · $0.00 · before this cycle", earlier = true },
+			{ amount = 1234.5, title = "Sun, Nov 1 · $1,234.50", earlier = false },
+			{ amount = -1, title = "Mon, Nov 2 · -$1.00", earlier = false },
+		},
+	})
+	t.eq(format.daily_spend(record({ 0 }, nil)), {
+		period = "by day (UTC), Oct 30 – Oct 30",
+		days = { { amount = 0, title = "Fri, Oct 30 · $0.00", earlier = false } },
+	}, "zero days still get a bar and date")
+	t.eq(format.daily_spend(record({}, nil)), nil, "no days")
+	t.eq(format.daily_spend({ state = "ok", spent_usd = 58 }), nil, "a reading cached before days were read")
+end)
+
 t.test("format: each vendor's API balance is a fixed provider billing page", function()
 	t.eq(format.api_balance("claude"), { url = "https://platform.claude.com/spending/billing", site = "Claude Console" })
 	t.eq(
