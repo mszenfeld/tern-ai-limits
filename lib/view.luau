@@ -700,7 +700,7 @@ function M.new(ui: UI): View
 		local credits = account.credits
 		if credits.state ~= "not-configured" then
 			local state = format.state_text(credits, "credits", account.vendor)
-			local reading = f.spend(credits, true)
+			local reading = f.spend(credits)
 			local daily = current_days(credits, reading)
 			local spans: { Span }
 			local footer: Node? = nil
@@ -1041,7 +1041,7 @@ function M.new(ui: UI): View
 				end
 			end
 		elseif source.job == "costs" then
-			local from, to = f.cycle(record.cycle_start, true), f.cycle(record.cycle_end, true)
+			local from, to = f.cycle(record.cycle_start), f.cycle(record.cycle_end)
 			local ended = util.has_elapsed(record.cycle_end, f.now)
 			if from ~= nil and to ~= nil then
 				fact(T.details.fact.cycle, T.details.cycle(from, to))

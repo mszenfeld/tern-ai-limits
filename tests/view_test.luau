@@ -771,10 +771,7 @@ t.test("view: a current API spend has a bar for each day under it", function()
 	t.eq(find_key(ended_details, "freshness").p.spans, {
 		{ t = "This reading is from the reporting cycle that ended Nov 10.", s = "muted" },
 	})
-	t.truthy(
-		contains(widgets.view(payload, "claude", west_of_utc).card, "$58.00 · organization total since Oct 9"),
-		"the widget still uses its local date"
-	)
+	t.truthy(contains(widgets.view(payload, "claude", west_of_utc).card, "$58.00 · organization total since Oct 10"))
 	t.truthy(find_key(find_key(out.main, "codex"), "daily") ~= nil, "OpenAI has its own")
 	for _, key in { "claude-work", "claude-ent", "openrouter" } do
 		t.eq(find_key(find_key(out.main, key), "daily"), nil, key .. ": no spend reading")

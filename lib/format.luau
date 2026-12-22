@@ -33,8 +33,8 @@ export type F = {
 	number: (value: any) -> string,
 	reset: (iso: any) -> string?,
 	reset_date: (t: number) -> string,
-	cycle: (iso: any, utc_dates: boolean?) -> string?,
-	spend: (credits: any, utc_dates: boolean?) -> Spend?,
+	cycle: (iso: any) -> string?,
+	spend: (credits: any) -> Spend?,
 	has_daily_spend: (credits: any) -> boolean,
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
@@ -733,17 +733,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		)
 	end
 
-	-- "Nov 10", in local time unless the panel needs the chart's UTC date.
-	local function cycle(iso: any, utc_dates: boolean?): string?
+	-- "Nov 10". A reporting cycle's bounds are UTC midnights, so are its dates.
+	local function cycle(iso: any): string?
 		local t = parse(iso)
-		if t == nil then
-			return nil
-		end
-		if utc_dates then
-			return utc_day(t // DAY_SECONDS)
-		end
-		local lt = localtime(t)
-		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day)
+		return if t ~= nil then utc_day(t // DAY_SECONDS) else nil
 	end
 
 	local function spend_status(credits: any): (number?, boolean, boolean)
@@ -755,15 +748,15 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return spent, credits.state == "ok" and not ended, ended
 	end
 
-	-- What a spend record reads, or nil without an amount; zero is one. Its
-	-- cycle reads from its start while it runs, start to end once it ended.
-	local function spend(credits: any, utc_dates: boolean?): Spend?
+	-- What a spend record reads, or nil without an amount; zero is one. The
+	-- period shows the UTC start date and, once ended, the UTC end date.
+	local function spend(credits: any): Spend?
 		local spent, current, ended = spend_status(credits)
 		if spent == nil then
 			return nil
 		end
-		local from = cycle(credits.cycle_start, utc_dates)
-		local to = if ended then cycle(credits.cycle_end, utc_dates) else nil
+		local from = cycle(credits.cycle_start)
+		local to = if ended then cycle(credits.cycle_end) else nil
 		local amount = M.money(spent)
 		return {
 			amount = if current then amount else T.last_reading(amount),
