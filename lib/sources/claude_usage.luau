@@ -66,10 +66,13 @@ function M.windows(rows: { [number]: string }, now: number): { Window }?
 	local used: number? = nil
 	for y = 1, 120 do
 		local row = string.lower(util.trim(rows[y] or ""))
+		-- Promotions add a badge to a header ("Current session · 2x"). The
+		-- screen reader renders its separator as a gap.
+		local header = string.match(row, "^(.-)%s%s") or row
 		if string.find(row, "refreshing usage", 1, true) or string.find(row, "failed to load usage", 1, true) then
 			return nil
-		elseif row == "current session" or row == "current week" or row == "current week (all models)" then
-			local next_kind = if row == "current session" then "session" else "week"
+		elseif header == "current session" or header == "current week" or header == "current week (all models)" then
+			local next_kind = if header == "current session" then "session" else "week"
 			-- Claude can omit the session reset. Only a following shared week
 			-- closes that section; a truncated screen must still wait for more.
 			if kind == "session" and used ~= nil and next_kind == "week" and session == nil then

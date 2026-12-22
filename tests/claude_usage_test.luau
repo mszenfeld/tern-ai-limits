@@ -133,6 +133,21 @@ t.test("Claude /usage: a complete shared week closes a session with no reset lin
 	end
 end)
 
+t.test("Claude /usage: promotion badges on the headers don't hide the shared windows", function()
+	local promo = table.concat({
+		"2x usage and a free reset", "",
+		"Current session · 2x", "██ 1% used", "Resets 12:20am (UTC) · 4h 30m of 5h", "",
+		"Current week (all models) · Up to 2x", "████ 31% used", "Resets Jan 3 at 9am (UTC) · day 5 of 7",
+		"Up to 2x usage until Jan 3, 4pm PT · Terms apply: clau.de/2x-terms", "",
+		"Current week (Fable) · 2x", "██ 5% used", "Resets Jan 3 at 9am (UTC)",
+	}, "\r\n")
+	local week = { kind = "week", used_pct = 31, reset_at = "2027-01-03T09:00:00Z" }
+	t.eq(read_terminal(promo), { { kind = "session", used_pct = 1, reset_at = "2027-01-01T00:20:00Z" }, week })
+	t.eq(read_terminal((string.gsub(promo, "Resets 12:20am[^\r]*\r\n", "", 1))), { { kind = "session", used_pct = 1 }, week })
+	t.eq(read_terminal(promo .. "\r\nRefreshing usage…"), nil)
+	t.eq(read_terminal("Current week (Fable) · 2x\r\n5% used\r\nResets Jan 3 at 9am (UTC)"), nil)
+end)
+
 t.test("Claude /usage: incomplete, refreshing and erased values cannot become readings", function()
 	t.eq(read_terminal(QUOTAS .. "\r\nRefreshing usage…"), nil)
 	t.eq(read_terminal(QUOTAS .. "\r\nFailed to load usage"), nil)

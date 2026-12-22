@@ -20,7 +20,8 @@ local TOGGLE_KEYS = { if tern.runtime.os == "macos" then "cmd+alt+shift+u" else 
 -- these are the only tabless panels the toggle closes.
 local opened: { [number]: boolean } = {}
 
-tern.on("pane_closed", function(ev: PaneEvent, _cx: WindowCx)
+-- Tern 1.0 renamed this payload's type, so name only the field it carries.
+tern.on("pane_closed", function(ev: { pane: number }, _cx: WindowCx)
 	opened[ev.pane] = nil
 end)
 
