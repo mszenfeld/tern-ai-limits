@@ -359,10 +359,10 @@ M.text = {
 		anthropic_spend = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API"
 				.. M.key_source("Admin key", name, service)
-				.. " · organization spend since the cycle began"
+				.. " · organization spend per day, last 31 days"
 		end,
 		openai_spend = function(name: any, service: any): string
-			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · organization spend since the cycle began"
+			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · organization spend per day, last 31 days"
 		end,
 		openrouter = function(name: any, service: any): string
 			return "OpenRouter /api/v1/credits" .. M.key_source("key", name, service)

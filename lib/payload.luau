@@ -31,6 +31,8 @@ local CREDIT_DATA_FIELDS = {
 	"cycle_start",
 	"cycle_end",
 	"data_as_of",
+	"daily_from",
+	"daily_usd",
 }
 
 local function record_for(sources: { [string]: any }, key: string, vendor: string): Row?
@@ -131,7 +133,7 @@ local function credits(spec: AccountSpec, record: Row?): Row
 		out.provider = provider
 	end
 	out.spent_usd = money(out.spent_usd)
-	for _, key in { "cycle_start", "cycle_end", "data_as_of" } do
+	for _, key in { "cycle_start", "cycle_end", "data_as_of", "daily_from" } do
 		out[key] = timestamp(out[key])
 	end
 	return out

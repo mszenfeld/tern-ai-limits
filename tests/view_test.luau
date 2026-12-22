@@ -492,7 +492,7 @@ t.test("view: the card of each kind of source", function()
 	t.eq(find_key(credits, "facts").p.items, {
 		{
 			"Reads",
-			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · organization spend since the cycle began",
+			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · organization spend per day, last 31 days",
 		},
 		{ "Last successful read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },
@@ -505,7 +505,7 @@ t.test("view: the card of each kind of source", function()
 	t.eq(find_key(credits, "freshness"), nil, "a current reading needs no note")
 
 	local openai = find_key(find_key(details(payload, "codex:credits").main, "detail"), "facts").p.items
-	t.eq(openai[1], { "Reads", "OpenAI Costs API (Admin key AI_LIMITS_OPENAI_ADMIN_KEY) · organization spend since the cycle began" })
+	t.eq(openai[1], { "Reads", "OpenAI Costs API (Admin key AI_LIMITS_OPENAI_ADMIN_KEY) · organization spend per day, last 31 days" })
 	t.eq(openai[4], { "Reporting cycle", "Oct 28 – Nov 28" })
 	t.eq(openai[5], { "Spent", { { t = "$237.00", s = "mono" } } })
 	t.eq(openai[6], { "API balance", { { t = "View API balance", href = OPENAI_BILLING }, { t = " · OpenAI Platform", s = "muted" } } })
@@ -514,7 +514,7 @@ t.test("view: the card of each kind of source", function()
 	local unset = find_key(details(payload, "claude-ent:credits").main, "detail")
 	t.eq(unset.p.head, "Claude · Enterprise · API spend")
 	t.eq(find_key(unset, "facts").p.items, {
-		{ "Reads", "Anthropic Usage and Cost Analytics API · organization spend since the cycle began" },
+		{ "Reads", "Anthropic Usage and Cost Analytics API · organization spend per day, last 31 days" },
 		{ "Last successful read", { { t = "not yet", s = "muted" } } },
 		{ "Last try", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },

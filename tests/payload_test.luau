@@ -4,6 +4,7 @@ local t = require("./support/t")
 local fixture = require("./support/fixture")
 local util = require("../lib/util")
 local settings_mod = require("../lib/settings")
+local cache_mod = require("../lib/cache")
 local payload = require("../lib/payload")
 local engine_mod = require("../lib/engine")
 
@@ -278,4 +279,22 @@ t.test("payload: builds from lists with a protected metatable", function()
 	}
 	local out = build(settings, cache)
 	t.eq(out.accounts[1].limits.windows[1].remaining_pct, 60)
+
+	local spend = parse({ accounts = { { id = "claude", vendor = "claude", credits = { cycle_day = 1 } } }, openrouter = false })
+	local stored = {
+		schema = 1,
+		sources = {
+			["claude:credits"] = {
+				vendor = "claude",
+				state = "ok",
+				spent_usd = 3,
+				daily_from = "2026-11-01T00:00:00Z",
+				daily_usd = tagged({ 1, 2 }),
+			},
+		},
+	}
+	local safe = cache_mod.safe(stored)
+	t.eq(getmetatable(safe.sources["claude:credits"].daily_usd :: any), nil, "copied without the tag")
+	local credits = build(spend, safe).accounts[1].credits
+	t.eq({ credits.daily_from, credits.daily_usd }, { "2026-11-01T00:00:00Z", { 1, 2 } })
 end)

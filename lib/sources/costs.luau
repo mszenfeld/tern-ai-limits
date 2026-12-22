@@ -1,6 +1,6 @@
 --!strict
--- Organization API spend for the reporting cycle, not a balance.
--- Totals use exact decimal sums.
+-- Organization API spend per UTC day and for the reporting cycle, not a
+-- balance. Sums use exact decimals.
 
 local cycles = require("../cycles")
 local decimal = require("../decimal")
@@ -18,8 +18,13 @@ type Dec = decimal.Dec
 local costs = {}
 
 costs.MAX_PAGES = 20
+-- The UTC days a read covers, today included: the most one Anthropic request
+-- may span, and never less than the current reporting cycle so far.
+costs.DAYS = 31
 costs.ANTHROPIC_URL = "https://api.anthropic.com/v1/organizations/analytics/cost"
 costs.OPENAI_URL = "https://api.openai.com/v1/organization/costs"
+
+local DAY_SECONDS = 86400
 
 local function amount(value: any): Dec
 	local parsed = decimal.parse(value)
@@ -45,36 +50,80 @@ local function finite_total(total: Dec): number
 	return dollars
 end
 
--- USD analytics costs, summed in cents and rounded once; plus data_refreshed_at.
--- Raises on invalid shapes or amounts.
-function costs.parse_anthropic(pages: { { [string]: any } }): (number, string?)
-	local total = decimal.zero()
+-- Exact sums for days with costs and for the reporting cycle. The two
+-- bounds are UTC midnights; individual rows may start at other times.
+type Sums = { from: number, cycle_start: number, cycle: Dec, days: { Dec } }
+
+local function sums_from(from: number, cycle_start: number): Sums
+	return { from = from, cycle_start = cycle_start, cycle = decimal.zero(), days = table.create(costs.DAYS) }
+end
+
+local function add_cost(sums: Sums, day: number, value: Dec)
+	local index = (day - sums.from) // DAY_SECONDS + 1
+	if index < 1 or index > costs.DAYS then
+		return
+	end
+	local so_far = sums.days[index]
+	sums.days[index] = if so_far == nil then value else decimal.add(so_far, value)
+	if day >= sums.cycle_start then
+		sums.cycle = decimal.add(sums.cycle, value)
+	end
+end
+
+-- Round the cycle total and each day independently, once per sum.
+local function rounded(sums: Sums): (number, { number })
+	local daily = table.create(costs.DAYS, 0)
+	for index, day in sums.days do
+		daily[index] = finite_total(day)
+	end
+	return finite_total(sums.cycle), daily
+end
+
+-- USD analytics costs (in cents) since `cycle_start` and per day from `from`,
+-- plus data_refreshed_at. A day without costs has no row. Raises on invalid
+-- shapes, days or amounts.
+function costs.parse_anthropic(
+	pages: { { [string]: any } },
+	from: number,
+	cycle_start: number
+): (number, { number }, string?)
+	local sums = sums_from(from, cycle_start)
 	for _, page in pages do
 		local rows = rows_of(page)
 		for index = 1, #rows do
 			local row = rows[index]
-			local cost = if util.is_object(row) then row.cost else nil
-			if not util.is_object(cost) then
+			if not util.is_object(row) then
+				error("Invalid cost row", 0)
+			end
+			local cost = row.cost
+			local day = util.parse_iso(row.starting_at)
+			if not util.is_object(cost) or day == nil then
 				error("Invalid cost row", 0)
 			end
 			if cost.currency == "USD" then
-				total = decimal.add(total, decimal.shift(amount(cost.amount), -2))
+				add_cost(sums, day, decimal.shift(amount(cost.amount), -2))
 			end
 		end
 	end
 	local refreshed = if pages[1] ~= nil then util.parse_iso(pages[1].data_refreshed_at) else nil
-	return finite_total(total), if refreshed ~= nil then util.iso_utc(refreshed) else nil
+	local spent, daily = rounded(sums)
+	return spent, daily, if refreshed ~= nil then util.iso_utc(refreshed) else nil
 end
 
--- USD amounts across every daily bucket and page. Raises on invalid shapes.
-function costs.parse_openai(pages: { { [string]: any } }): number
-	local total = decimal.zero()
+-- USD amounts of the daily buckets on every page, since `cycle_start` and per
+-- day from `from`. Raises on invalid shapes, days or amounts.
+function costs.parse_openai(pages: { { [string]: any } }, from: number, cycle_start: number): (number, { number })
+	local sums = sums_from(from, cycle_start)
 	for _, page in pages do
 		local buckets = rows_of(page)
 		for index = 1, #buckets do
 			local bucket = buckets[index]
-			local results = if util.is_object(bucket) then bucket.results else nil
-			if not util.is_list(results) then
+			if not util.is_object(bucket) then
+				error("Invalid cost bucket", 0)
+			end
+			local results = bucket.results
+			local day = util.finite(bucket.start_time)
+			if not util.is_list(results) or day == nil then
 				error("Invalid cost bucket", 0)
 			end
 			for result_index = 1, #results do
@@ -85,12 +134,12 @@ function costs.parse_openai(pages: { { [string]: any } }): number
 				end
 				local currency = value.currency
 				if type(currency) == "string" and string.lower(currency) == "usd" then
-					total = decimal.add(total, amount(value.value))
+					add_cost(sums, day, amount(value.value))
 				end
 			end
 		end
 	end
-	return finite_total(total)
+	return rounded(sums)
 end
 
 local function with_metadata(metadata: { [string]: any }, extra: { [string]: any }): { [string]: any }
@@ -101,7 +150,8 @@ local function with_metadata(metadata: { [string]: any }, extra: { [string]: any
 	return data
 end
 
--- Reads this cycle's paginated API spending.
+-- Reads the last DAYS UTC days of paginated API spending, including today.
+-- The same read supplies the cycle total and the days before the cycle.
 function costs.fetch(
 	deps: Deps,
 	spec: AccountSpec,
@@ -118,6 +168,8 @@ function costs.fetch(
 		return
 	end
 	local start, finish = cycles.bounds(credits.cycle_day, now)
+	local today = now // DAY_SECONDS * DAY_SECONDS
+	local from = today - (costs.DAYS - 1) * DAY_SECONDS
 	local metadata = {
 		provider = provider,
 		key_name = credits.key_name,
@@ -139,7 +191,13 @@ function costs.fetch(
 		local base_url: string
 		local headers: { http.Header }
 		if vendor == "claude" then
-			base_url = costs.ANTHROPIC_URL .. "?starting_at=" .. util.iso_utc(start) .. "&limit=1000"
+			-- Daily rows need an end, and today's row one past today.
+			base_url = costs.ANTHROPIC_URL
+				.. "?starting_at="
+				.. util.iso_utc(from)
+				.. "&ending_at="
+				.. util.iso_utc(today + DAY_SECONDS)
+				.. "&time_bucket_width=1d&limit=1000"
 			headers = {
 				{ name = "x-api-key", value = key },
 				{ name = "anthropic-version", value = "2023-06-01" },
@@ -148,19 +206,20 @@ function costs.fetch(
 		else
 			base_url = costs.OPENAI_URL
 				.. "?start_time="
-				.. string.format("%d", start)
-				.. "&bucket_width=1d&limit=31"
+				.. string.format("%d", from)
+				.. "&bucket_width=1d&limit="
+				.. tostring(costs.DAYS)
 			headers = { { name = "Authorization", value = "Bearer " .. key } }
 		end
 
 		local pages: { { [string]: any } } = {}
 
 		local function summarize()
-			local ok, spent, data_as_of = pcall(function(): (number, string?)
+			local ok, spent, daily, data_as_of = pcall(function(): (number, { number }, string?)
 				if vendor == "claude" then
-					return costs.parse_anthropic(pages)
+					return costs.parse_anthropic(pages, from, start)
 				end
-				return costs.parse_openai(pages), nil
+				return costs.parse_openai(pages, from, start)
 			end)
 			if not ok then
 				done(result.make("error", "bad-response", nil, table.clone(metadata)))
@@ -173,6 +232,8 @@ function costs.fetch(
 				with_metadata(metadata, {
 					spent_usd = spent,
 					data_as_of = data_as_of,
+					daily_from = util.iso_utc(from),
+					daily_usd = daily,
 				})
 			))
 		end

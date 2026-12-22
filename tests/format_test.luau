@@ -253,11 +253,11 @@ t.test("format: names and source descriptions carry no paths", function()
 	t.eq(f.source_description(claude, "limits"), "Claude Code status line snapshot")
 	t.eq(
 		f.source_description(claude, "credits"),
-		"Anthropic Usage and Cost Analytics API (Admin key K) · organization spend since the cycle began"
+		"Anthropic Usage and Cost Analytics API (Admin key K) · organization spend per day, last 31 days"
 	)
 	local codex = { vendor = "codex", credits = { provider = "openai" } }
 	t.eq(f.source_description(codex, "limits"), "Codex App Server · account/rateLimits/read")
-	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · organization spend since the cycle began")
+	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · organization spend per day, last 31 days")
 	local broken = { vendor = nil, limits = { reason = "invalid-config" } }
 	t.eq(f.source_description(broken, "limits"), "Plugin settings (config.json)")
 	t.eq(format.text.source.openrouter("AI_LIMITS_OPENROUTER_KEY"), "OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)")

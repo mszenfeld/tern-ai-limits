@@ -51,6 +51,23 @@ function util.is_object(v: any): boolean
 	return next(v) == nil or not util.is_list(v)
 end
 
+-- A copy of a list of finite numbers, or nil for anything else. Copied
+-- element by element: a list from tern.kv carries a protected metatable.
+function util.numbers(v: any): { number }?
+	if not util.is_list(v) then
+		return nil
+	end
+	local out: { number } = table.create(#v)
+	for index = 1, #v do
+		local number = util.finite(v[index])
+		if number == nil then
+			return nil
+		end
+		out[index] = number
+	end
+	return out
+end
+
 -- Python truthiness for decoded JSON values.
 function util.truthy(v: any): boolean
 	if v == nil or v == false or v == 0 or v == "" then
