@@ -37,8 +37,16 @@ The usage chart tracks the weekly window, or your longest window if there's
 no weekly limit. It starts with the first reading AI Limits took and connects
 readings across time Tern wasn't running.
 
+Hover over a weekly chart to see how much was left at that point and how much
+of the limit went that day. Days are UTC, and a day's use is what the readings
+rose by, so it can pass 100% when a limit resets early. A day says
+`no readings` when AI Limits wasn't reading yet at its start. Use is kept for
+31 days.
+
 If you've enabled [API spend](api-credits.md#show-api-spend), the account card
-also has a bar for each of the last 31 days of reported costs.
+also has a bar for each of the last 31 days of reported costs. The two charts
+are linked: hover over either one to mark the day on both and see its API
+spend and limit use together. Days before the current week have only their bar.
 
 In **Details**, pick a source to see its state, when AI Limits last tried to
 read it, and when the next check is due. If there's a problem, the selected

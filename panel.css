@@ -182,6 +182,64 @@
 	opacity: 0.4;
 }
 
+/* Day columns lie over an account's charts and take the pointer: one per UTC
+   day, those of the trend split into its points. A line follows the pointer,
+   and the same day is marked on both charts. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-plot {
+	position: relative;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-days {
+	position: absolute;
+	inset: 0;
+	display: flex;
+}
+
+/* Between the legend and the day labels. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-trend .ai-limits-days {
+	top: 32px;
+	bottom: 20px;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-day, .ai-limits-point) {
+	position: relative;
+	display: flex;
+	flex-basis: 0;
+	min-width: 0;
+	height: 100%;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-spend .ai-limits-day, .ai-limits-point)::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 50%;
+	width: 1px;
+	background: var(--ai-limits-line, transparent);
+	pointer-events: none;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-spend .ai-limits-day, .ai-limits-point):hover {
+	--ai-limits-line: var(--t3);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='0']:hover) [data-day='0'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='1']:hover) [data-day='1'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='2']:hover) [data-day='2'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='3']:hover) [data-day='3'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='4']:hover) [data-day='4'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='5']:hover) [data-day='5'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='6']:hover) [data-day='6'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='7']:hover) [data-day='7'] {
+	--ai-limits-linked: var(--t3);
+	background: var(--l2);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spend .ai-limits-day {
+	--ai-limits-line: var(--ai-limits-linked, transparent);
+}
+
 /* The OpenRouter balance is its card's one figure: drawn as a stat tile's
    value is, so it reads at a glance beside the account cards. */
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.figure'] {

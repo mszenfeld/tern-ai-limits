@@ -18,9 +18,10 @@ export type BalanceLink = { url: string, site: string }
 -- reporting cycle it covers (nil without a start).
 export type Spend = { amount: string, current: boolean, period: string? }
 
--- One UTC day of API spend: its amount in USD, its tooltip, and whether it
--- comes before the reporting cycle, whose total leaves it out.
-export type SpendDay = { amount: number, title: string, earlier: boolean }
+-- One UTC day of API spend: its number from the Unix epoch, its amount in
+-- USD, both for a tooltip, and whether it comes before the reporting cycle,
+-- whose total leaves it out.
+export type SpendDay = { day: number, amount: number, text: string, earlier: boolean }
 
 export type DailySpend = { period: string, days: { SpendDay } }
 
@@ -148,8 +149,8 @@ M.text = {
 		daily = function(from: string, to: string): string
 			return "by day (UTC), " .. from .. " – " .. to
 		end,
-		day = function(day: string, amount: string, earlier: boolean): string
-			return day .. " · " .. amount .. (if earlier then " · before this cycle" else "")
+		day = function(amount: string, earlier: boolean): string
+			return "API spend: " .. amount .. (if earlier then " · before this cycle" else "")
 		end,
 		daily_aria = "API spend per day over the last 31 days",
 		tip = "Costs the provider has reported for the API organization that owns the Admin key since the "
@@ -363,6 +364,16 @@ M.text = {
 		ahead = function(stamp: string, even: number): string
 			return stamp .. " · even pace " .. tostring(even) .. "%"
 		end,
+		day = function(date: string): string
+			return date .. " (UTC)"
+		end,
+		used = function(window: string, pct: number?): string
+			local text = if pct == nil
+				then "no readings"
+				elseif pct > 0 and pct < 0.5 then "<1%"
+				else tostring(math.round(pct)) .. "%"
+			return window .. " limit used: " .. text
+		end,
 		aria = function(window: string): string
 			return window .. ": percentage left since the window opened, beside even pace"
 		end,
@@ -454,6 +465,12 @@ local function utc_day(day_index: number): string
 	return MONTHS[month] .. " " .. tostring(day)
 end
 
+-- What happened on a day counted from the Unix epoch, a line each: its date
+-- in UTC, then `facts`.
+function M.day_title(day: number, facts: { string }): string
+	return T.trend.day(WEEKDAYS[(day + 4) % 7 + 1] .. ", " .. utc_day(day)) .. "\n" .. table.concat(facts, "\n")
+end
+
 local function daily_start(credits: any): number?
 	local amounts = credits.daily_usd
 	return if type(amounts) == "table" and #amounts > 0 then util.parse_iso(credits.daily_from) else nil
@@ -473,11 +490,9 @@ function M.daily_spend(credits: any): DailySpend?
 	local days: { SpendDay } = table.create(count)
 	for index = 1, count do
 		local offset = index - 1
-		local day = first + offset
-		local date = WEEKDAYS[(day + 4) % 7 + 1] .. ", " .. utc_day(day)
 		local amount = amounts[index]
 		local earlier = cycle_start ~= nil and from + offset * DAY_SECONDS < cycle_start
-		days[index] = { amount = amount, title = T.spend.day(date, M.money(amount), earlier), earlier = earlier }
+		days[index] = { day = first + offset, amount = amount, text = T.spend.day(M.money(amount), earlier), earlier = earlier }
 	end
 	return { period = T.spend.daily(utc_day(first), utc_day(first + count - 1)), days = days }
 end

@@ -40,13 +40,13 @@ late; see **Details** for when AI Limits last read them. Accounts may refer
 to the same organization, so AI Limits doesn't add their amounts together.
 
 Under the amount, the card in the panel draws a bar for each of the last 31
-days. Hover over a bar for its date and cost. Days are UTC, as the providers
-count them, and today's bar can still grow. Gray bars are days before the
-current reporting cycle, which the amount leaves out. A day with a net refund
-uses the warning color, even before the cycle, and shows a minus sign on
-hover. There are no bars while the card shows a last reading. After an update
-from a version without them, they appear with the next cost read; press `r`
-to read now.
+days. Hover anywhere above a day's bar for its date, its cost and how much of
+the weekly limit went that day. Days are UTC, as the providers count them, and
+today's bar can still grow. Gray bars are days before the current reporting
+cycle, which the amount leaves out. A day with a net refund uses the warning
+color, even before the cycle, and shows a minus sign on hover. There are no
+bars while the card shows a last reading. After an update from a version
+without them, they appear with the next cost read; press `r` to read now.
 
 ## Check remaining credits
 
