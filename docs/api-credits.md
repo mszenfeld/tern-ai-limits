@@ -39,9 +39,13 @@ organization that owns the key, since the cycle began. Costs can arrive
 late; see **Details** for when AI Limits last read them. Accounts may refer
 to the same organization, so AI Limits doesn't add their amounts together.
 
-Under the amount, the card in the panel draws a bar for each of the last 31
-days. Hover anywhere above a day's bar for its date, its cost and how much of
-the weekly limit went that day. Days are UTC, as the providers count them, and
+The card in the panel also draws a bar for each day's cost. The current week's
+bars sit under the usage lines, on the same time axis. Press Enter on a card to
+see the last 31 days too. They take the place of the week's bars when there's
+no weekly usage chart.
+
+Hover anywhere above a day's bar for its date, its cost and how much of the
+weekly limit went that day. Days are UTC, as the providers count them, and
 today's bar can still grow. Gray bars are days before the current reporting
 cycle, which the amount leaves out. A day with a net refund uses the warning
 color, even before the cycle, and shows a minus sign on hover. There are no

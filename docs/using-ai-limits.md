@@ -43,10 +43,11 @@ rose by, so it can pass 100% when a limit resets early. A day says
 `no readings` when AI Limits wasn't reading yet at its start. Use is kept for
 31 days.
 
-If you've enabled [API spend](api-credits.md#show-api-spend), the account card
-also has a bar for each of the last 31 days of reported costs. The two charts
-are linked: hover over either one to mark the day on both and see its API
-spend and limit use together. Days before the current week have only their bar.
+If you've enabled [API spend](api-credits.md#show-api-spend), the weekly chart
+has a second section under its lines, with a bar for each day's reported costs.
+Both sections share the time axis and the tooltip. Press Enter on a card to see
+the last 31 days of costs as well. Hover over a day there to mark it on the
+weekly chart.
 
 In **Details**, pick a source to see its state, when AI Limits last tried to
 read it, and when the next check is due. If there's a problem, the selected

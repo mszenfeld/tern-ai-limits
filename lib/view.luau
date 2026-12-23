@@ -89,13 +89,16 @@ local DUE_ROLE = "ai-limits.due"
 local DAILY_ROLE = "ai-limits.daily"
 local FIGURE_ROLE = "ai-limits.figure"
 
--- Classes of the columns over an account's two charts, one per UTC day.
+-- Classes of the columns over an account's charts, one per UTC day.
 -- panel.css draws the line under the pointer and marks the same day, by its
--- `data-day`, on the other chart.
+-- `data-day`, on every chart of the card. A JOINED_CLASS plot has a second
+-- section under its lines, with the day's spend at the foot of its column.
 local PLOT_CLASS = "ai-limits-plot"
 local DAYS_CLASS = "ai-limits-days"
 local DAY_CLASS = "ai-limits-day"
 local POINT_CLASS = "ai-limits-point"
+local JOINED_CLASS = "ai-limits-joined"
+local SPENT_CLASS = "ai-limits-spent"
 local DAY_SECONDS = 86400
 -- panel.css links as many days as a week can touch.
 local LINKED_SECONDS = 7 * DAY_SECONDS
@@ -480,11 +483,30 @@ function M.new(ui: UI): View
 	end
 
 	-- A chart under a row of day columns, which take the pointer from it.
-	local function plot(key: string, kind: string, chart: Node, columns: { Node }): Node
-		return ui.node("el", { key = key, class = PLOT_CLASS .. " " .. kind }, {
+	-- panel.css finds room for the days of spend by their role.
+	local function plot(key: string, kind: string, chart: Node, columns: { Node }, role: string?): Node
+		return ui.node("el", { key = key, class = PLOT_CLASS .. " " .. kind, role = role }, {
 			with(chart, { key = "chart" }),
 			ui.node("el", { key = "days", class = DAYS_CLASS }, columns),
 		})
+	end
+
+	-- A refund warns; a day the cycle's total leaves out steps back.
+	local function spend_tone(day: format.SpendDay): string?
+		return if day.amount < 0 then "warning" elseif day.earlier then "muted" else nil
+	end
+
+	-- The spend section of a day's column: a bar as high as the day's share of
+	-- `most`, the window's largest charge or refund.
+	local function spent_bar(day: format.SpendDay, most: number): Node
+		return ui.node("el", { key = "spent", class = SPENT_CLASS }, {
+			ui.node("el", { tone = spend_tone(day), min = { h = if most > 0 then math.abs(day.amount) / most else 0 } }),
+		})
+	end
+
+	-- Whether the usage chart has the days of spend under its lines.
+	local function has_spend_section(days: Days): boolean
+		return days.window ~= nil and days.daily ~= nil
 	end
 
 	-- A UTC day's column, numbered from the day the window opened.
@@ -501,7 +523,8 @@ function M.new(ui: UI): View
 	-- The x axis spans the whole window, so the line ends at now and the rest
 	-- of the window lies ahead of it. Nil without a reading of that window.
 	-- Tern's own tooltip of two lines leaves out when a point is, so points
-	-- have columns of their own, grouped by UTC day.
+	-- have columns of their own, grouped by UTC day. API spend shares those
+	-- columns, and so the time axis, in a section under the lines.
 	local function trend(account: any, windows: { any }, f: F, h: history.History?, days: Days): Node?
 		if h == nil or type(account.id) ~= "string" then
 			return nil
@@ -520,6 +543,13 @@ function M.new(ui: UI): View
 		local points: { Node } = {}
 		local width = 0
 		local today = f.now // DAY_SECONDS
+		local joined = has_spend_section(days)
+		local most = 0
+		for day, spent in days.spend do
+			if day >= s.start // DAY_SECONDS then
+				most = math.max(most, math.abs(spent.amount))
+			end
+		end
 		for i = 0, history.SLOTS do
 			local t = s.start + i * s.step
 			local paced = 100 * (1 - i / history.SLOTS)
@@ -539,11 +569,23 @@ function M.new(ui: UI): View
 			table.insert(points, ui.node("el", { class = POINT_CLASS, title = title, grow = grow }))
 			width += grow
 			if i == history.SLOTS or (t + s.step) // DAY_SECONDS ~= day then
+				local spent = days.spend[day]
+				if joined and spent ~= nil then
+					table.insert(points, spent_bar(spent, most))
+				end
 				table.insert(columns, day_column(day, days, { grow = width }, points))
 				points, width = {}, 0
 			end
 		end
 		local name = format.window_label(window)
+		local series: { { [string]: any } } = {
+			{ label = T.trend.left, token = VIEW_TONE[format.level(window.remaining_pct)], values = left },
+			{ label = T.trend.even, token = "muted", values = even },
+		}
+		if joined then
+			-- Only its legend chip: the columns draw the bars.
+			table.insert(series, { label = T.spend.row, token = "info", values = { { title = "" } } })
+		end
 		local chart = ui.node("chart", {
 			key = "chart",
 			kind = "line",
@@ -552,15 +594,14 @@ function M.new(ui: UI): View
 			max = 100,
 			unit = "%",
 			labels = axis(s, f),
-			series = {
-				{ label = T.trend.left, token = VIEW_TONE[format.level(window.remaining_pct)], values = left },
-				{ label = T.trend.even, token = "muted", values = even },
-			},
+			series = series,
 			aria = T.trend.aria(name),
 		})
 		return ui.node("col", { key = "trend", gap = "xs" }, {
 			note("since", T.trend.since(name, f.stamp(s.start))),
-			plot("plot", "ai-limits-trend", chart, columns),
+			if joined
+				then plot("plot", "ai-limits-trend " .. JOINED_CLASS, chart, columns, DAILY_ROLE)
+				else plot("plot", "ai-limits-trend", chart, columns),
 		})
 	end
 
@@ -766,41 +807,38 @@ function M.new(ui: UI): View
 	end
 
 	-- The bar height is the size of the charge or refund; Tern draws negative
-	-- values as stubs. The title keeps the sign. Earlier days are muted unless
-	-- they are refunds. A bar can be a pixel high, so its day's column over the
-	-- whole chart takes the pointer.
+	-- values as stubs. The title keeps the sign. A bar can be a pixel high, so
+	-- its day's column over the whole chart takes the pointer.
 	local function spend_chart(daily: format.DailySpend, days: Days, size: string): Node
 		local bars: { { [string]: any } } = table.create(#daily.days)
 		local columns: { Node } = table.create(#daily.days)
 		for index, day in daily.days do
-			bars[index] = {
-				value = math.abs(day.amount),
-				tone = if day.amount < 0 then "warning" elseif day.earlier then "muted" else nil,
-			}
+			bars[index] = { value = math.abs(day.amount), tone = spend_tone(day) }
 			columns[index] = day_column(day.day, days, { title = day_title(day.day, days), grow = 1 })
 		end
 		return plot("daily", "ai-limits-spend", ui.node("chart", {
-			role = DAILY_ROLE,
 			kind = "bars",
+			token = "info",
 			size = size,
 			series = bars,
 			aria = T.spend.daily_aria,
-		}), columns)
+		}), columns, DAILY_ROLE)
 	end
 
 	-- An account's API block, kept apart from its subscription limits and
 	-- credits: the spend its provider reports for the organization in the
 	-- current reporting cycle, an amount with no meter or forecast (a reading
 	-- kept from a failed refresh or an ended cycle says so), or the source's
-	-- state. A current amount has its days under it. The provider's balance
-	-- link stays even without spend set up.
-	local function api_section(account: any, f: F, days: Days, chart_size: string): Node?
+	-- state. A current amount has its last 31 days under it, in bars of
+	-- `chart_size`, unless that is nil. The provider's balance link stays even
+	-- without spend set up.
+	local function api_section(account: any, f: F, days: Days, chart_size: string?): Node?
 		local children: { Node } = {}
 		local credits = account.credits
 		if credits.state ~= "not-configured" then
 			local state = format.state_text(credits, "credits", account.vendor)
 			local reading = f.spend(credits)
-			local daily = days.daily
+			local daily = if chart_size ~= nil then days.daily else nil
 			local spans: { Span }
 			local footer: Node? = nil
 			if reading ~= nil then
@@ -819,7 +857,7 @@ function M.new(ui: UI): View
 				spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 			end
 			table.insert(children, gauge("spend", label(T.spend.row, T.spend.tip), nil, spans, "muted", footer))
-			if daily ~= nil then
+			if daily ~= nil and chart_size ~= nil then
 				table.insert(children, spend_chart(daily, days, chart_size))
 			end
 			if reading ~= nil and credits.state ~= "ok" then
@@ -861,7 +899,7 @@ function M.new(ui: UI): View
 		h: history.History?,
 		show_reset_details: boolean,
 		reading: boolean,
-		spend_chart_size: string
+		preview: boolean
 	): Node
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
@@ -952,7 +990,10 @@ function M.new(ui: UI): View
 			table.insert(body, if current_limits then note("banked", text, "success") else note("banked", T.last_reading(text)))
 		end
 
-		local api = if type(account.credits) == "table" then api_section(account, f, days, spend_chart_size) else nil
+		-- In the grid a day's spend shows once: under the usage lines, else in
+		-- the last 31 days ("sm", two lines high). The preview has both.
+		local spend_size = if preview then "md" elseif chart ~= nil and has_spend_section(days) then nil else "sm"
+		local api = if type(account.credits) == "table" then api_section(account, f, days, spend_size) else nil
 		if api ~= nil then
 			table.insert(body, api)
 		end
@@ -1022,21 +1063,18 @@ function M.new(ui: UI): View
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	-- Daily bars are two lines ("sm") in the grid, four ("md") in preview.
-	local function render_card(
-		card: Card, f: F, opts: RenderOpts, show_reset_details: boolean, spend_chart_size: string
-	): Node
+	local function render_card(card: Card, f: F, opts: RenderOpts, show_reset_details: boolean, preview: boolean): Node
 		if card.balance then
 			return balance_card(card.record, card.key, f, opts.history)
 		end
 		local reading = opts.refreshing_limits ~= nil and opts.refreshing_limits[card.record.id] == true
-		return account_card(card.record, card.key, f, opts.history, show_reset_details, reading, spend_chart_size)
+		return account_card(card.record, card.key, f, opts.history, show_reset_details, reading, preview)
 	end
 
 	local function grid(cards: { Card }, selected: number, f: F, opts: RenderOpts, show_reset_details: boolean): Node
 		local nodes: { Node } = {}
 		for i, card in cards do
-			local node = render_card(card, f, opts, show_reset_details, "sm")
+			local node = render_card(card, f, opts, show_reset_details, false)
 			nodes[i] = if i == selected then with(node, { selected = true }) else node
 		end
 		local role = if #cards > 1 and card_columns(opts.pane_cols) == 2 then WIDE_CARDS_ROLE else CARDS_ROLE
@@ -1254,7 +1292,7 @@ function M.new(ui: UI): View
 				role ..= if has_days(cards, f) then "-tall-daily" else "-tall"
 			end
 			table.insert(page, ui.node("col", { key = "view", role = role }, {
-				render_card(cards[card_index(cards, state.card)], f, opts, show_reset_details, "md"),
+				render_card(cards[card_index(cards, state.card)], f, opts, show_reset_details, true),
 			}))
 			return layout(page, ui.node("row", { key = "preview-nav", justify = "between", align = "center", wrap = true }, {
 				legend(PREVIEW_LEGEND),
