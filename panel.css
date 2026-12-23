@@ -269,6 +269,10 @@
 	border-bottom: 1px solid var(--l3);
 }
 
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-point {
+	z-index: 1; /* its line runs over the bar */
+}
+
 .sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spent {
 	position: absolute;
 	left: 1px;
