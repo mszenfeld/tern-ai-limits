@@ -56,5 +56,6 @@ unbound readings.
 Chart history keeps the main window's kind, model, reset time and length,
 plus time and usage samples. It stores one reading per two-hour slot (up to
 85 for a week). Subscription readings expire one window length after the
-reset. OpenRouter samples keep time and balance, one per two-hour slot, and
-expire after a week. Logs use fixed messages instead of raw exceptions.
+reset. For windows of two days or more, the percentage used on each day stays
+for 31 days. OpenRouter samples keep time and balance, one per two-hour slot,
+and expire after a week. Logs use fixed messages instead of raw exceptions.

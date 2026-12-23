@@ -1,10 +1,11 @@
 --!strict
 -- Readings kept so the panel can draw how things went: each account's main
--- usage window (`primary`) since it opened, and each balance over the last
--- BALANCE_SPAN. One track per account and at most one reading per slot,
--- SLOTS slots to a window or to the balance span; a window's track goes once
--- the window has been over for as long again, a balance reading once it is
--- older than the span. Pure: the host keeps it in tern.kv under "history".
+-- usage window (`primary`) since it opened, how much of it went on each day
+-- before that, and each balance over the last BALANCE_SPAN. One track per
+-- account and at most one reading per slot, SLOTS slots to a window or to the
+-- balance span; a window's track goes once the window has been over for as
+-- long again, leaving its days, a balance reading once it is older than the
+-- span. Pure: the host keeps it in tern.kv under "history".
 
 local pace = require("./pace")
 local util = require("./util")
@@ -16,6 +17,10 @@ M.SCHEMA = 1
 M.SLOTS = 84
 -- How far back a balance chart reaches: a week, in the same 2-hour slots.
 M.BALANCE_SPAN = 7 * 86400
+-- How many UTC days of use to keep: those of the API spend bars.
+M.USE_DAYS = 31
+
+local DAY = 86400
 
 local KINDS = { session = true, week = true, window = true }
 
@@ -27,6 +32,9 @@ export type History = {
 	schema: number,
 	bindings: { [string]: string },
 	tracks: { [string]: Track },
+	-- The days of an account's finished windows: a point per UTC day, from its
+	-- midnight, with the percentage of the window used on it.
+	daily: { [string]: Track },
 	balances: { [string]: { Point } },
 }
 
@@ -104,7 +112,7 @@ local function sample(points: { Point }, start: number, step: number, last: numb
 end
 
 function M.empty(): History
-	return { schema = M.SCHEMA, bindings = {}, tracks = {}, balances = {} }
+	return { schema = M.SCHEMA, bindings = {}, tracks = {}, daily = {}, balances = {} }
 end
 
 -- The window an account's trend follows: its first week without a model,
@@ -158,7 +166,7 @@ local function safe_points(raw: any, lo: number, hi: number): { Point }
 	return kept
 end
 
-local function safe_track(raw: any): Track?
+local function safe_track(raw: any, most: number): Track?
 	if type(raw) ~= "table" then
 		return nil
 	end
@@ -172,8 +180,21 @@ local function safe_track(raw: any): Track?
 		model = if type(raw.model) == "string" and raw.model ~= "" then raw.model else nil,
 		reset = reset,
 		duration = duration,
-		points = safe_points(raw.points, 0, 100),
+		points = safe_points(raw.points, 0, most),
 	}
+end
+
+local function safe_tracks(raw: any, most: number): { [string]: Track }
+	local tracks: { [string]: Track } = {}
+	if type(raw) == "table" then
+		for id, track in raw do
+			local safe = safe_track(track, most)
+			if type(id) == "string" and safe ~= nil then
+				tracks[id] = safe
+			end
+		end
+	end
+	return tracks
 end
 
 -- A checked copy of what tern.kv held: anything else reads as empty.
@@ -189,16 +210,9 @@ function M.safe(raw: any): History
 			end
 		end
 	end
-	if type(raw.tracks) == "table" then
-		for id, track in raw.tracks do
-			if type(id) == "string" then
-				local safe = safe_track(track)
-				if safe ~= nil then
-					out.tracks[id] = safe
-				end
-			end
-		end
-	end
+	out.tracks = safe_tracks(raw.tracks, 100)
+	-- Two windows can share a day, so its use can pass 100%.
+	out.daily = safe_tracks(raw.daily, math.huge)
 	if type(raw.balances) == "table" then
 		for id, points in raw.balances do
 			if type(id) == "string" then
@@ -216,11 +230,13 @@ end
 -- configuration even when its cache record and its history were saved separately.
 function M.reconcile(h: History, bindings: { [string]: string }): boolean
 	local changed = false
-	for id in h.tracks do
-		local key = id .. ":limits"
-		if bindings[key] == nil or h.bindings[key] ~= bindings[key] then
-			h.tracks[id] = nil
-			changed = true
+	for _, tracks in { h.tracks, h.daily } do
+		for id in tracks do
+			local key = id .. ":limits"
+			if bindings[key] == nil or h.bindings[key] ~= bindings[key] then
+				tracks[id] = nil
+				changed = true
+			end
 		end
 	end
 	for id in h.balances do
@@ -231,6 +247,71 @@ function M.reconcile(h: History, bindings: { [string]: string }): boolean
 	end
 	h.bindings = bindings
 	return changed
+end
+
+-- How much of account `id`'s main window went on each UTC day (counted from
+-- the Unix epoch), in percent of the limit: what its readings rose by, spread
+-- evenly over the time between two of them. A vendor can reset a limit ahead
+-- of time: a reading under half the last one counts from nothing, a smaller
+-- drop is no use. A day has no entry when nothing was read around it or its
+-- start went unread. Empty for windows under two days.
+function M.daily_use(h: History, id: string): { [number]: number }
+	local days: { [number]: number } = {}
+	local track, past = h.tracks[id], h.daily[id]
+	if
+		past ~= nil
+		and (
+			track == nil
+			or (past.kind == track.kind and past.model == track.model and past.duration == track.duration)
+		)
+	then
+		for _, point in past.points do
+			days[point.t // DAY] = point.v
+		end
+	end
+	if track == nil or track.duration < 2 * DAY or #track.points == 0 then
+		return days
+	end
+	-- A window opens unused: a first reading within a day tells what went
+	-- since. After a later one, only the readings themselves count.
+	local start = track.reset - track.duration
+	local previous = track.points[1]
+	if previous.t - start <= DAY then
+		previous = { t = start, v = 0 }
+	end
+	local first = previous.t // DAY
+	local partial = previous.t % DAY ~= 0 and days[first] == nil
+	for _, point in track.points do
+		local span = point.t - previous.t
+		if span <= 0 then
+			continue
+		end
+		local used = if point.v < previous.v / 2 then point.v else math.max(point.v - previous.v, 0)
+		for day = previous.t // DAY, point.t // DAY do
+			local seconds = math.min(point.t, (day + 1) * DAY) - math.max(previous.t, day * DAY)
+			if seconds > 0 and not (partial and day == first) then
+				days[day] = (days[day] or 0) + used * seconds / span
+			end
+		end
+		previous = point
+	end
+	return days
+end
+
+-- Keeps the days of an account's track, which is about to go.
+local function keep_days(h: History, id: string, now: number)
+	local track = h.tracks[id]
+	local days = M.daily_use(h, id)
+	local today = now // DAY
+	local points: { Point } = {}
+	for day = today - M.USE_DAYS + 1, today do
+		if days[day] ~= nil then
+			table.insert(points, { t = day * DAY, v = days[day] })
+		end
+	end
+	if #points > 0 then
+		h.daily[id] = { kind = track.kind, model = track.model, reset = track.reset, duration = track.duration, points = points }
+	end
 end
 
 -- Adds each valid account's newest reading of its main window and each
@@ -268,6 +349,9 @@ function M.record(h: History, payload: any, now: number): boolean
 		end
 		local track = h.tracks[account.id]
 		if track == nil or not same(track, window, duration, reset) then
+			if track ~= nil then
+				keep_days(h, account.id, now)
+			end
 			track = { kind = window.kind, model = model_of(window), reset = reset, duration = duration, points = {} }
 			h.tracks[account.id] = track
 			changed = true
@@ -303,8 +387,20 @@ function M.record(h: History, payload: any, now: number): boolean
 		end
 	end
 	for _, id in stale do
+		keep_days(h, id, now)
 		h.tracks[id] = nil
 		changed = true
+	end
+	local oldest_day = (now // DAY - M.USE_DAYS + 1) * DAY
+	for id, past in h.daily do
+		while #past.points > 0 and past.points[1].t < oldest_day do
+			table.remove(past.points, 1)
+			changed = true
+		end
+		if #past.points == 0 then
+			h.daily[id] = nil
+			changed = true
+		end
 	end
 	local kept: { [string]: { Point } } = {}
 	for id, points in h.balances do

@@ -220,6 +220,82 @@ t.test("history: only charts bound to the current source survive a configuration
 	t.eq(history.balance_series(legacy, "openrouter", now), nil)
 end)
 
+-- Midnights in the week from Wed, Oct 28 at 17:59, by day of October.
+local function midnight(day: number): number
+	return (util.parse_iso("2026-10-01T00:00:00Z") :: number) + (day - 1) * 86400
+end
+
+local function use(h: history.History, id: string): { [string]: number }
+	local days = {}
+	for day, pct in history.daily_use(h, id) do
+		days[string.sub(util.iso_utc(day * 86400), 6, 10)] = math.round(pct * 100) / 100
+	end
+	return days
+end
+
+t.test("history: limit use is what readings rose by, spread over the UTC days between them", function()
+	local h = history.empty()
+	for _, reading in {
+		{ S + 60, 0 },
+		{ midnight(29), 10 },
+		{ midnight(31), 30 },
+		{ midnight(31) + 43200, 25 },
+		{ midnight(31) + 64800, 31 },
+		{ midnight(31) + 75600, 4 },
+	} do
+		record(h, { account("claude", reading[1], { week(reading[2]) }) }, reading[1])
+	end
+	t.eq(use(h, "claude"), { ["10-29"] = 10, ["10-30"] = 10, ["10-31"] = 10 }, "an early reset counts from nothing; the first day is cut short")
+
+	local late = history.empty()
+	record(late, { account("claude", midnight(30) + 3600, { week(50) }) }, midnight(30) + 3600)
+	t.eq(use(late, "claude"), {}, "one reading late in the window tells nothing by day")
+	record(late, { account("claude", midnight(32), { week(73) }) }, midnight(32))
+	t.eq(use(late, "claude"), { ["10-31"] = 11.74 }, "nor does the day that reading came in on")
+
+	local session = history.empty()
+	for i = 1, 2 do
+		record(session, { account("claude", S + i * 600, { { kind = "session", used_pct = i * 10, reset_at = util.iso_utc(S + 7200) } }) }, S + i * 600)
+	end
+	t.eq(use(session, "claude"), {}, "a 5-hour window has no days")
+	t.eq(use(h, "codex"), {}, "no readings")
+end)
+
+t.test("history: the days of finished windows stay for the span of the API spend bars", function()
+	local h = history.empty()
+	local function read(t_: number, used: number, reset: number)
+		record(h, { account("claude", t_, { week(used, reset) }) }, t_)
+	end
+	read(S + 60, 0, R)
+	read(midnight(29), 10, R)
+	read(R - 60, 90, R)
+	t.eq(h.daily, {}, "a window under way keeps its readings")
+	local before = use(h, "claude")
+	read(R + 3600, 5, R + 604800)
+	t.eq(h.tracks.claude.reset, R + 604800)
+	local after = use(h, "claude")
+	t.eq(after["10-30"], before["10-30"])
+	t.eq(after["11-04"], before["11-04"] + 5, "a day two windows share has the use of both")
+	t.eq(use(history.safe(h), "claude"), after, "and a restart keeps it")
+
+	read(R + 7200, 6, R + 604800)
+	local other = history.safe(h)
+	record(other, { account("claude", R + 7300, { week(1, R + 604800, "Fable") }) }, R + 7300)
+	t.eq(use(other, "claude"), {}, "another main window doesn't take over the days")
+
+	t.truthy(history.reconcile(history.safe(h), {}), "nor does another login")
+	local moved = history.safe(h)
+	history.reconcile(moved, {})
+	t.eq(moved.daily, {})
+
+	record(h, {}, R + 1209601)
+	t.eq({ h.tracks.claude, use(h, "claude")["11-04"] }, { nil, after["11-04"] + 1 }, "days outlive their window's readings")
+	record(h, {}, midnight(34) + history.USE_DAYS * 86400)
+	t.eq(use(h, "claude"), { ["11-04"] = after["11-04"] + 1 }, "each day goes once it is too old")
+	record(h, {}, midnight(35) + history.USE_DAYS * 86400)
+	t.eq(h.daily, {}, "until the last of them is too old")
+end)
+
 t.test("history: a series interpolates between readings and ends at now", function()
 	local h = history.empty()
 	h.tracks.claude = {

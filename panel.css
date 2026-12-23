@@ -26,6 +26,11 @@
 	--ph: clamp(168px, calc(min(var(--ai-limits-glimpse-height, 760px), 100vh) * 0.42 - 80px), 420px);
 }
 
+/* So does the week of them under its lines. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.preview'] .ai-limits-joined .sf-chart {
+	--ph: clamp(132px, calc(min(var(--ai-limits-glimpse-height, 760px), 100vh) * 0.42 - 124px), 420px);
+}
+
 /* The two plot rows share the extra viewport height. */
 .tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card:nth-child(3)) {
 	--ai-limits-page-gap: 4px;
@@ -179,6 +184,118 @@
 }
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily'] .b[data-tone='muted'] {
+	opacity: 0.4;
+}
+
+/* Day columns lie over an account's charts and take the pointer: one per UTC
+   day, those of the trend split into its points. A line follows the pointer,
+   and the same day is marked on every chart of the card. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-plot {
+	position: relative;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-days {
+	position: absolute;
+	inset: 0;
+	display: flex;
+}
+
+/* Between the legend and the day labels. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-trend .ai-limits-days {
+	top: 32px;
+	bottom: 20px;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-day, .ai-limits-point) {
+	position: relative;
+	display: flex;
+	flex-basis: 0;
+	min-width: 0;
+	height: 100%;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-spend .ai-limits-day, .ai-limits-point)::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 50%;
+	width: 1px;
+	background: var(--ai-limits-line, transparent);
+	pointer-events: none;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] :is(.ai-limits-spend .ai-limits-day, .ai-limits-point):hover {
+	--ai-limits-line: var(--t3);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='0']:hover) [data-day='0'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='1']:hover) [data-day='1'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='2']:hover) [data-day='2'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='3']:hover) [data-day='3'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='4']:hover) [data-day='4'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='5']:hover) [data-day='5'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='6']:hover) [data-day='6'],
+.sf-main[data-surface='plugin.ai-limits.panel'] .sf-card:has([data-day='7']:hover) [data-day='7'] {
+	--ai-limits-linked: var(--t3);
+	background: var(--fill-2);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spend .ai-limits-day {
+	--ai-limits-line: var(--ai-limits-linked, transparent);
+}
+
+/* API spend has a color of its own, apart from the level of the lines above
+   it: Tern's info tone can be the accent. */
+.sf-main[data-surface='plugin.ai-limits.panel'] {
+	--ai-limits-spend: var(--data-7, var(--sf-info));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-joined .lgi:nth-child(3) {
+	--sc: var(--ai-limits-spend) !important;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spend .b:not([data-tone]) {
+	background: var(--ai-limits-spend);
+}
+
+/* API spend under the usage lines, on their time axis: the day labels move
+   down to make room, and the columns reach over both sections. */
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-joined .xl {
+	margin-top: calc(var(--ai-limits-spent-height, 36px) + 8px);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-joined .ai-limits-days {
+	border-bottom: 1px solid var(--l3);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-point {
+	z-index: 1; /* its line runs over the bar */
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spent {
+	position: absolute;
+	left: 1px;
+	right: 1px;
+	bottom: 0;
+	height: var(--ai-limits-spent-height, 36px);
+	display: flex;
+	align-items: flex-end;
+	pointer-events: none;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spent > .sf-el {
+	flex: 1;
+	height: 1px;
+	border-radius: 2px 2px 0 0;
+	background: var(--ai-limits-spend);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spent > .sf-el[data-tone] {
+	background: var(--tc);
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] .ai-limits-spent > .sf-el[data-tone='muted'] {
 	opacity: 0.4;
 }
 

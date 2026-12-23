@@ -310,18 +310,30 @@ t.test("format: daily spend is dated by UTC day and marks the days before the cy
 	t.eq(format.daily_spend(record({ 2, 0, 1234.5, -1 }, "2026-11-01T00:00:00Z")), {
 		period = "by day (UTC), Oct 30 – Nov 2",
 		days = {
-			{ amount = 2, title = "Fri, Oct 30 · $2.00 · before this cycle", earlier = true },
-			{ amount = 0, title = "Sat, Oct 31 · $0.00 · before this cycle", earlier = true },
-			{ amount = 1234.5, title = "Sun, Nov 1 · $1,234.50", earlier = false },
-			{ amount = -1, title = "Mon, Nov 2 · -$1.00", earlier = false },
+			{ day = 20756, amount = 2, text = "API spend: $2.00 · before this cycle", earlier = true },
+			{ day = 20757, amount = 0, text = "API spend: $0.00 · before this cycle", earlier = true },
+			{ day = 20758, amount = 1234.5, text = "API spend: $1,234.50", earlier = false },
+			{ day = 20759, amount = -1, text = "API spend: -$1.00", earlier = false },
 		},
 	})
 	t.eq(format.daily_spend(record({ 0 }, nil)), {
 		period = "by day (UTC), Oct 30 – Oct 30",
-		days = { { amount = 0, title = "Fri, Oct 30 · $0.00", earlier = false } },
+		days = { { day = 20756, amount = 0, text = "API spend: $0.00", earlier = false } },
 	}, "zero days still get a bar and date")
+	t.eq(format.day_title(20756, { "API spend: $0.00", "more" }), "Fri, Oct 30 (UTC)\nAPI spend: $0.00\nmore")
 	t.eq(format.daily_spend(record({}, nil)), nil, "no days")
 	t.eq(format.daily_spend({ state = "ok", spent_usd = 58 }), nil, "a reading cached before days were read")
+end)
+
+t.test("format: a day's limit use never rounds down to nothing", function()
+	local used = format.text.trend.used
+	t.eq({ used("Week", 0), used("Week", 0.2), used("Week", 0.5), used("Week", 104.4), used("Week", nil) }, {
+		"Week limit used: 0%",
+		"Week limit used: <1%",
+		"Week limit used: 1%",
+		"Week limit used: 104%",
+		"Week limit used: no readings",
+	})
 end)
 
 t.test("format: each vendor's API balance is a fixed provider billing page", function()

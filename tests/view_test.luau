@@ -385,10 +385,16 @@ t.test("view: the trend of each account's main window", function()
 	t.eq(even.values[history.SLOTS + 1].value, 0)
 	-- Now is 57.9 slots into the week: the one reading sits at point 59.
 	t.eq(left.values[59].value, 11)
-	t.eq(left.values[59].title, "Mon 13:59 · 11% left · even pace 31%")
 	t.eq(left.values[58].value, nil, "before the first reading")
 	t.eq(left.values[60].value, nil, "ahead of now")
-	t.eq(left.values[60].title, "Mon 15:59 · even pace 30%")
+	local titles = {}
+	for _, column in find_key(trend, "days").c do
+		for _, point in column.c do
+			table.insert(titles, point.p.title)
+		end
+	end
+	t.truthy(string.find(titles[59], "Mon 13:59 · 11% left · even pace 31%\n\nMon, Nov 2 (UTC)\n", 1, true) == 1)
+	t.truthy(string.find(titles[60], "Mon 15:59 · even pace 30%\n\nMon, Nov 2 (UTC)\n", 1, true) == 1)
 	t.truthy(find_key(find_key(out.main, "codex"), "trend") ~= nil, "codex has its week")
 	t.eq(find_key(find_key(out.main, "claude-ent"), "trend"), nil, "no window, no trend")
 	t.eq(find_key(find_key(out.main, "claude-work"), "trend"), nil, "a missing snapshot has no reading")
@@ -755,15 +761,17 @@ t.test("view: a current API spend has a bar for each day under it", function()
 	t.truthy(at ~= nil and api.c[at + 1] == daily, "the bars follow the amount")
 	t.eq(find_key(spend, "period").p.spans, { { t = "organization total since Oct 10", s = "muted" } })
 	t.eq(find_key(spend, "days").p.spans, { { t = "by day (UTC), Oct 3 – Nov 2", s = "muted" } })
-	t.eq(daily.k, "chart")
+	local chart, columns = find_key(daily, "chart").p, find_key(daily, "days").c
 	t.eq(daily.p.role, "ai-limits.daily")
-	t.eq(daily.p.kind, "bars")
-	t.eq(daily.p.size, "sm")
-	t.eq(#daily.p.series, 31)
-	t.eq(daily.p.series[3], { value = 12, title = "Mon, Oct 5 · $12.00 · before this cycle", tone = "muted" })
-	t.eq(daily.p.series[7], { value = 0, title = "Fri, Oct 9 · $0.00 · before this cycle", tone = "muted" })
-	t.eq(daily.p.series[8], { value = 0, title = "Sat, Oct 10 · $0.00" }, "the cycle's first day matches the caption")
-	t.eq(daily.p.series[31], { value = 10, title = "Mon, Nov 2 · $10.00" }, "today so far")
+	t.eq(chart.kind, "bars")
+	t.eq(chart.size, "sm")
+	t.eq({ #chart.series, #columns }, { 31, 31 }, "a column takes the pointer over each bar")
+	t.eq(chart.series[3], { value = 12, tone = "muted" })
+	t.eq(columns[3].p.title, "Mon, Oct 5 (UTC)\nAPI spend: $12.00 · before this cycle")
+	t.eq(columns[7].p.title, "Fri, Oct 9 (UTC)\nAPI spend: $0.00 · before this cycle")
+	t.eq(columns[8].p.title, "Sat, Oct 10 (UTC)\nAPI spend: $0.00", "the cycle's first day matches the caption")
+	t.eq(chart.series[31], { value = 10 })
+	t.eq(columns[31].p.title, "Mon, Nov 2 (UTC)\nAPI spend: $10.00", "today so far")
 	local credit_details = find_key(details(payload, "claude:credits", west_of_utc).main, "detail")
 	t.eq(find_key(credit_details, "facts").p.items[4], { "Reporting cycle", "Oct 10 – Nov 10" })
 	local cycle_end = util.parse_iso(payload.accounts[1].credits.cycle_end) :: number
@@ -781,7 +789,7 @@ t.test("view: a current API spend has a bar for each day under it", function()
 		local state = { tab = "overview", card = card, preview = true }
 		return find_key(view.render(payload, state, fmt(payload), { refreshing = false }).main, "view")
 	end
-	t.eq(find_key(preview("claude"), "daily").p.size, "md", "taller in the preview")
+	t.eq(find_key(find_key(preview("claude"), "daily"), "chart").p.size, "md", "taller in the preview")
 	t.eq(preview("openrouter").p.role, "ai-limits.preview-tall-daily", "a card without bars keeps the popup's height")
 
 	local credits = payload.accounts[1].credits
@@ -797,13 +805,11 @@ t.test("view: a current API spend has a bar for each day under it", function()
 		local spend_row = find_key(card, "spend")
 		t.eq(find_key(spend_row, "value").p.spans, { { t = case.amount, s = "mono" } }, case.name)
 		t.eq(find_key(spend_row, "days").p.spans, { { t = "by day (UTC), Oct 3 – Nov 2", s = "muted" } }, case.name)
-		local series = find_key(card, "daily").p.series
+		local daily_card = find_key(card, "daily")
+		local series = find_key(daily_card, "chart").p.series
 		t.eq(#series, 31, case.name)
-		t.eq(series[31], {
-			value = math.abs(case.last),
-			title = "Mon, Nov 2 · " .. case.day,
-			tone = if case.last < 0 then "warning" else nil,
-		}, case.name)
+		t.eq(series[31], { value = math.abs(case.last), tone = if case.last < 0 then "warning" else nil }, case.name)
+		t.eq(find_key(daily_card, "days").c[31].p.title, "Mon, Nov 2 (UTC)\nAPI spend: " .. case.day, case.name)
 	end
 
 	credits.state = "timeout"
@@ -821,11 +827,101 @@ t.test("view: a refund before the reporting cycle keeps its warning tone", funct
 	local payload = golden()
 	payload.accounts[1].credits.daily_usd[7] = -2.5
 	local card = find_key(render(payload, "overview").main, "claude")
-	t.eq(find_key(card, "daily").p.series[7], {
-		value = 2.5,
-		title = "Fri, Oct 9 · -$2.50 · before this cycle",
-		tone = "warning",
-	})
+	local daily = find_key(card, "daily")
+	t.eq(find_key(daily, "chart").p.series[7], { value = 2.5, tone = "warning" })
+	t.eq(find_key(daily, "days").c[7].p.title, "Fri, Oct 9 (UTC)\nAPI spend: -$2.50 · before this cycle")
+end)
+
+t.test("view: both charts of an account mark the same UTC day and say what it went on", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local h = history.empty()
+	local reset = util.parse_iso(payload.accounts[1].limits.windows[1].reset_at) :: number
+	local midnight = util.parse_iso("2026-11-01T00:00:00Z") :: number
+	h.tracks.claude = {
+		kind = "week",
+		reset = reset,
+		duration = 604800,
+		points = { { t = midnight, v = 40 }, { t = midnight + 86400, v = 64 }, { t = now, v = 89 } },
+	}
+	local state = { tab = "overview", card = "claude", preview = true }
+	local claude = find_key(view.render(payload, state, fmt(payload), { refreshing = false, history = h }).main, "claude")
+	local trend, spend = find_key(find_key(claude, "trend"), "days").c, find_key(find_key(claude, "daily"), "days").c
+
+	-- The week opened Wed, Oct 28 at 17:59, the 26th of the 31 spend days.
+	t.eq(#trend, 8, "a week from 17:59 touches eight days")
+	local points, width = 0, 0
+	for index, column in trend do
+		t.eq(column.p.attrs, { ["data-day"] = index - 1 })
+		for _, child in column.c do
+			points += if child.p.key == "spent" then 0 else 1
+		end
+		width += column.p.grow
+	end
+	t.eq({ points, width }, { history.SLOTS + 1, history.SLOTS }, "every point, with half a step at each edge")
+	t.eq(spend[25].p.attrs, nil, "a day before the week has no counterpart")
+	t.eq(spend[26].p.attrs, { ["data-day"] = 0 })
+	t.eq(spend[31].p.attrs, { ["data-day"] = 5 }, "today")
+
+	local sunday = "Sun, Nov 1 (UTC)\nAPI spend: $18.00\nWeek limit used: 24%"
+	t.eq(spend[30].p.title, sunday)
+	t.eq(trend[5].c[1].p.title, "Sun 01:59 · 58% left · even pace 52%\n\n" .. sunday)
+	t.eq(spend[29].p.title, "Sat, Oct 31 (UTC)\nAPI spend: $0.00\nWeek limit used: no readings")
+	t.eq(trend[7].c[1].p.title, "Tue 01:59 · even pace 24%", "nothing to say about a day ahead")
+
+	payload.accounts[1].credits = { state = "not-configured", provider = "anthropic" }
+	local alone = find_key(find_key(render(payload, "overview", false, nil, h).main, "claude"), "trend")
+	t.eq(
+		find_key(alone, "days").c[5].c[1].p.title,
+		"Sun 01:59 · 58% left · even pace 52%\n\nSun, Nov 1 (UTC)\nWeek limit used: 24%",
+		"without API spend a day still has its limit use"
+	)
+
+	local session = payload.accounts[1].limits.windows[1]
+	session.kind, session.reset_at = "session", util.iso_utc(now + 3600)
+	h.tracks.claude = { kind = "session", reset = now + 3600, duration = 18000, points = { { t = now, v = 89 } } }
+	local hours = find_key(find_key(render(payload, "overview", false, nil, h).main, "claude"), "trend")
+	local column = find_key(hours, "days").c[1]
+	t.eq(column.p.attrs, nil, "a window of hours has no days to link")
+	t.eq(column.c[68].p.title, "Mon 13:48 · 11% left · even pace 20%")
+end)
+
+t.test("view: the week's API spend shares the usage chart's columns, in place of the 31 days", function()
+	local payload = golden()
+	local credits = payload.accounts[1].credits
+	-- The week opened Oct 28. The 31 days end today, Nov 2.
+	credits.daily_usd[25], credits.daily_usd[26], credits.daily_usd[28] = 90, 9, -4.5
+	credits.cycle_start = "2026-10-29T00:00:00Z"
+	local h = history.empty()
+	t.truthy(history.record(h, payload, util.parse_iso(payload.generated_at) :: number))
+	local claude = find_key(render(payload, "overview", false, nil, h).main, "claude")
+	t.eq({ find_key(claude, "daily"), find_key(find_key(claude, "spend"), "days") }, {}, "a day's spend shows once")
+	local plot = find_key(find_key(claude, "trend"), "plot")
+	t.eq(plot.p.role, "ai-limits.daily")
+	t.eq(find_key(plot, "chart").p.series[3].label, "API spend", "its chip in the legend")
+	local bars = {}
+	for index, column in find_key(plot, "days").c do
+		local spent = find_key(column, "spent")
+		bars[index] = if spent ~= nil then { spent.c[1].p.min.h, spent.c[1].p.tone or "" } else {}
+	end
+	t.eq(bars, {
+		{ 0.5, "muted" }, -- $9, before the cycle
+		{ 0, "" },
+		{ 0.25, "warning" }, -- a $4.50 refund
+		{ 0, "" },
+		{ 1, "" }, -- $18, the week's most; $90 was before the week
+		{ 10 / 18, "" },
+		{},
+		{},
+	}, "none for the days ahead")
+
+	credits.daily_usd = table.create(31, 0)
+	local idle = find_key(render(payload, "overview", false, nil, h).main, "claude")
+	t.eq(find_key(find_key(idle, "days"), "spent").c[1].p.min.h, 0, "a week without costs keeps its days")
+
+	credits.state = "timeout"
+	local kept = find_key(render(payload, "overview", false, nil, h).main, "claude")
+	t.eq(#find_key(find_key(kept, "trend"), "chart").p.series, 2, "a last reading has no days")
 end)
 
 t.test("view: API spend stays per account, never summed", function()
