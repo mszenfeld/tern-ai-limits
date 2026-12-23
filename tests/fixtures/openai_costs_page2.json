@@ -1,4 +1,7 @@
 {
-  "data": [{"results": [{"amount": {"value": 37.0, "currency": "usd"}}]}],
+  "data": [
+    {"start_time": 1793318400, "end_time": 1793404800, "results": [{"amount": {"value": 37.0, "currency": "usd"}}]},
+    {"start_time": 1793404800, "end_time": 1793491200, "results": []}
+  ],
   "has_more": false
 }

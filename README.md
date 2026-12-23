@@ -28,7 +28,7 @@ that account. Hover for reset times, or click to open the panel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
-  <img src="docs/screenshots/overview.webp" alt="AI Limits in Tern: subscription limits and reset times, API spend, and the OpenRouter balance">
+  <img src="docs/screenshots/overview.webp" alt="AI Limits in Tern: subscription limits and reset times, API spend by day, and the OpenRouter balance">
 </picture>
 
 *Sample data.*

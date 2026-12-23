@@ -427,11 +427,11 @@ end)
 
 local INTERVALS = { windows = 300, costs = 1800, balance = 300 }
 
-local function details(payload: any, selected: string?): any
+local function details(payload: any, selected: string?, f: format.F?): any
 	return view.render(
 		payload,
 		{ tab = "details", selected = selected },
-		fmt(payload),
+		f or fmt(payload),
 		{ refreshing = false, intervals = INTERVALS }
 	)
 end
@@ -492,7 +492,7 @@ t.test("view: the card of each kind of source", function()
 	t.eq(find_key(credits, "facts").p.items, {
 		{
 			"Reads",
-			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · organization spend since the cycle began",
+			"Anthropic Usage and Cost Analytics API (Admin key AI_LIMITS_ANTHROPIC_ADMIN_KEY) · organization spend per day, last 31 days",
 		},
 		{ "Last successful read", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },
@@ -505,7 +505,7 @@ t.test("view: the card of each kind of source", function()
 	t.eq(find_key(credits, "freshness"), nil, "a current reading needs no note")
 
 	local openai = find_key(find_key(details(payload, "codex:credits").main, "detail"), "facts").p.items
-	t.eq(openai[1], { "Reads", "OpenAI Costs API (Admin key AI_LIMITS_OPENAI_ADMIN_KEY) · organization spend since the cycle began" })
+	t.eq(openai[1], { "Reads", "OpenAI Costs API (Admin key AI_LIMITS_OPENAI_ADMIN_KEY) · organization spend per day, last 31 days" })
 	t.eq(openai[4], { "Reporting cycle", "Oct 28 – Nov 28" })
 	t.eq(openai[5], { "Spent", { { t = "$237.00", s = "mono" } } })
 	t.eq(openai[6], { "API balance", { { t = "View API balance", href = OPENAI_BILLING }, { t = " · OpenAI Platform", s = "muted" } } })
@@ -514,7 +514,7 @@ t.test("view: the card of each kind of source", function()
 	local unset = find_key(details(payload, "claude-ent:credits").main, "detail")
 	t.eq(unset.p.head, "Claude · Enterprise · API spend")
 	t.eq(find_key(unset, "facts").p.items, {
-		{ "Reads", "Anthropic Usage and Cost Analytics API · organization spend since the cycle began" },
+		{ "Reads", "Anthropic Usage and Cost Analytics API · organization spend per day, last 31 days" },
 		{ "Last successful read", { { t = "not yet", s = "muted" } } },
 		{ "Last try", { { t = "13:49", s = "mono" }, { t = " · 0 s ago", s = "muted" } } },
 		{ "Checks", "every 30 min · next in 30 min" },
@@ -740,6 +740,92 @@ t.test("view: preview shows only the selected account or balance with its chart"
 		t.truthy(find_key(cards[1], "chart") ~= nil)
 		t.truthy(contains(out.dock, "Back to Overview"))
 	end
+end)
+
+t.test("view: a current API spend has a bar for each day under it", function()
+	local payload = golden()
+	local function localtime(ts: number): { [string]: any }
+		return utc(ts - 7 * 3600)
+	end
+	local west_of_utc = format.new(fmt(payload).now, localtime)
+	local out = view.render(payload, { tab = "overview" }, west_of_utc, { refreshing = false })
+	local api = find_key(find_key(out.main, "claude"), "api")
+	local spend, daily = find_key(api, "spend"), find_key(api, "daily")
+	local at = table.find(api.c, spend)
+	t.truthy(at ~= nil and api.c[at + 1] == daily, "the bars follow the amount")
+	t.eq(find_key(spend, "period").p.spans, { { t = "organization total since Oct 10", s = "muted" } })
+	t.eq(find_key(spend, "days").p.spans, { { t = "by day (UTC), Oct 3 – Nov 2", s = "muted" } })
+	t.eq(daily.k, "chart")
+	t.eq(daily.p.role, "ai-limits.daily")
+	t.eq(daily.p.kind, "bars")
+	t.eq(daily.p.size, "sm")
+	t.eq(#daily.p.series, 31)
+	t.eq(daily.p.series[3], { value = 12, title = "Mon, Oct 5 · $12.00 · before this cycle", tone = "muted" })
+	t.eq(daily.p.series[7], { value = 0, title = "Fri, Oct 9 · $0.00 · before this cycle", tone = "muted" })
+	t.eq(daily.p.series[8], { value = 0, title = "Sat, Oct 10 · $0.00" }, "the cycle's first day matches the caption")
+	t.eq(daily.p.series[31], { value = 10, title = "Mon, Nov 2 · $10.00" }, "today so far")
+	local credit_details = find_key(details(payload, "claude:credits", west_of_utc).main, "detail")
+	t.eq(find_key(credit_details, "facts").p.items[4], { "Reporting cycle", "Oct 10 – Nov 10" })
+	local cycle_end = util.parse_iso(payload.accounts[1].credits.cycle_end) :: number
+	local ended_details = find_key(details(payload, "claude:credits", format.new(cycle_end, localtime)).main, "detail")
+	t.eq(find_key(ended_details, "freshness").p.spans, {
+		{ t = "This reading is from the reporting cycle that ended Nov 10.", s = "muted" },
+	})
+	t.truthy(contains(widgets.view(payload, "claude", west_of_utc).card, "$58.00 · organization total since Oct 10"))
+	t.truthy(find_key(find_key(out.main, "codex"), "daily") ~= nil, "OpenAI has its own")
+	for _, key in { "claude-work", "claude-ent", "openrouter" } do
+		t.eq(find_key(find_key(out.main, key), "daily"), nil, key .. ": no spend reading")
+	end
+
+	local function preview(card: string): any
+		local state = { tab = "overview", card = card, preview = true }
+		return find_key(view.render(payload, state, fmt(payload), { refreshing = false }).main, "view")
+	end
+	t.eq(find_key(preview("claude"), "daily").p.size, "md", "taller in the preview")
+	t.eq(preview("openrouter").p.role, "ai-limits.preview-tall-daily", "a card without bars keeps the popup's height")
+
+	local credits = payload.accounts[1].credits
+	for _, case in {
+		{ name = "zero only", total = 0, last = 0, amount = "$0.00", day = "$0.00" },
+		{ name = "refund only", total = -2.5, last = -2.5, amount = "-$2.50", day = "-$2.50" },
+		{ name = "sub-cent only", total = 0.01, last = 0, amount = "$0.01", day = "$0.00" },
+	} do
+		credits.spent_usd = case.total
+		credits.daily_usd = table.create(31, 0)
+		credits.daily_usd[31] = case.last
+		local card = find_key(render(payload, "overview").main, "claude")
+		local spend_row = find_key(card, "spend")
+		t.eq(find_key(spend_row, "value").p.spans, { { t = case.amount, s = "mono" } }, case.name)
+		t.eq(find_key(spend_row, "days").p.spans, { { t = "by day (UTC), Oct 3 – Nov 2", s = "muted" } }, case.name)
+		local series = find_key(card, "daily").p.series
+		t.eq(#series, 31, case.name)
+		t.eq(series[31], {
+			value = math.abs(case.last),
+			title = "Mon, Nov 2 · " .. case.day,
+			tone = if case.last < 0 then "warning" else nil,
+		}, case.name)
+	end
+
+	credits.state = "timeout"
+	payload.accounts[5].credits.cycle_end = payload.generated_at
+	local kept = render(payload, "overview")
+	for _, key in { "claude", "codex" } do
+		local card = find_key(kept.main, key)
+		t.eq(find_key(card, "daily"), nil, key .. ": a last reading keeps its amount alone")
+		t.eq(find_key(card, "days"), nil, key)
+	end
+	t.eq(preview("claude").p.role, "ai-limits.preview-tall", "no bars, no room for them")
+end)
+
+t.test("view: a refund before the reporting cycle keeps its warning tone", function()
+	local payload = golden()
+	payload.accounts[1].credits.daily_usd[7] = -2.5
+	local card = find_key(render(payload, "overview").main, "claude")
+	t.eq(find_key(card, "daily").p.series[7], {
+		value = 2.5,
+		title = "Fri, Oct 9 · -$2.50 · before this cycle",
+		tone = "warning",
+	})
 end)
 
 t.test("view: API spend stays per account, never summed", function()

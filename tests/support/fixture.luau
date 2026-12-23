@@ -21,7 +21,7 @@ fixture.HOME = "/home/test"
 fixture.CLAUDE_SNAPSHOT = "/ai-limits-status.json"
 fixture.CODEX_HOME = fixture.HOME .. "/codex-main"
 fixture.ANTHROPIC_COST_URL = "https://api.anthropic.com/v1/organizations/analytics/cost"
-fixture.OPENAI_COSTS_URL = "https://api.openai.com/v1/organization/costs?start_time=1793145600&bucket_width=1d&limit=31"
+fixture.OPENAI_COSTS_URL = "https://api.openai.com/v1/organization/costs?start_time=1790985600&bucket_width=1d&limit=31"
 fixture.OPENROUTER_URL = "https://openrouter.ai/api/v1/credits"
 
 function fixture.claude_snapshot(observed_at: number, used: number?): string

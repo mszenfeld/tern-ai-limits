@@ -1,7 +1,8 @@
 {
   "data": [
-    {"results": [{"amount": {"value": 150.0, "currency": "usd"}}]},
-    {"results": [{"amount": {"value": 50.0, "currency": "usd"}}]}
+    {"start_time": 1793059200, "end_time": 1793145600, "results": [{"amount": {"value": 12.5, "currency": "usd"}}]},
+    {"start_time": 1793145600, "end_time": 1793232000, "results": [{"amount": {"value": 150.0, "currency": "usd"}}]},
+    {"start_time": 1793232000, "end_time": 1793318400, "results": [{"amount": {"value": 50.0, "currency": "usd"}}]}
   ],
   "has_more": true,
   "next_page": "page_2"

@@ -30,6 +30,8 @@ cache.CREDIT_FIELDS = set({
 	"cycle_start",
 	"cycle_end",
 	"data_as_of",
+	"daily_from",
+	"daily_usd",
 })
 cache.BALANCE_FIELDS = set({ "key_name", "key_service", "balance_usd" })
 cache.WINDOW_FIELDS = set({ "kind", "model", "seconds", "used_pct", "reset_at" })
@@ -100,6 +102,9 @@ function cache.safe(raw: any): Cache
 		end
 		if safe.vendor ~= "claude" or util.parse_iso(safe.claude_snapshot_after) == nil then
 			safe.claude_snapshot_after = nil
+		end
+		if safe.daily_usd ~= nil then
+			safe.daily_usd = util.numbers(safe.daily_usd)
 		end
 		if safe.windows ~= nil then
 			local windows = safe.windows

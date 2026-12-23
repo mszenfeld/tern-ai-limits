@@ -74,6 +74,7 @@ local GAUGE_ROLE = "ai-limits.gauge"
 local RESET_ROLE = "ai-limits.reset"
 local RESET_CAPTION_ROLE = "ai-limits.reset-caption"
 local DUE_ROLE = "ai-limits.due"
+local DAILY_ROLE = "ai-limits.daily"
 local FIGURE_ROLE = "ai-limits.figure"
 local VIEW_ID = "main.page.view"
 
@@ -660,30 +661,68 @@ function M.new(ui: UI): View
 		return ui.node("tabs", { key = "tabs", active = state.tab, items = items })
 	end
 
+	-- The days of a current API spend reading. A last reading keeps its amount
+	-- alone, as a balance does.
+	local function current_days(credits: any, reading: format.Spend?): format.DailySpend?
+		return if reading ~= nil and reading.current then format.daily_spend(credits) else nil
+	end
+
+	-- The bar height is the size of the charge or refund; Tern draws negative
+	-- values as stubs. The title keeps the sign. Earlier days are muted unless
+	-- they are refunds.
+	local function spend_chart(daily: format.DailySpend, size: string): Node
+		local bars: { { [string]: any } } = table.create(#daily.days)
+		for index, day in daily.days do
+			bars[index] = {
+				value = math.abs(day.amount),
+				title = day.title,
+				tone = if day.amount < 0 then "warning" elseif day.earlier then "muted" else nil,
+			}
+		end
+		return ui.node("chart", {
+			key = "daily",
+			role = DAILY_ROLE,
+			kind = "bars",
+			size = size,
+			series = bars,
+			aria = T.spend.daily_aria,
+		})
+	end
+
 	-- An account's API block, kept apart from its subscription limits and
 	-- credits: the spend its provider reports for the organization in the
 	-- current reporting cycle, an amount with no meter or forecast (a reading
 	-- kept from a failed refresh or an ended cycle says so), or the source's
-	-- state. Then the link to the real balance on the provider's billing
-	-- page, there even without spend set up.
-	local function api_section(account: any, f: F): Node?
+	-- state. A current amount has its days under it. The provider's balance
+	-- link stays even without spend set up.
+	local function api_section(account: any, f: F, chart_size: string): Node?
 		local children: { Node } = {}
 		local credits = account.credits
 		if credits.state ~= "not-configured" then
 			local state = format.state_text(credits, "credits", account.vendor)
 			local reading = f.spend(credits)
+			local daily = current_days(credits, reading)
 			local spans: { Span }
-			local period: Node? = nil
+			local footer: Node? = nil
 			if reading ~= nil then
 				local level: Level = if reading.current then "good" else "muted"
 				spans = value_spans(reading.amount, level)
-				if reading.period ~= nil then
-					period = with(note("period", reading.period), { role = DUE_ROLE })
+				local period = if reading.period ~= nil then with(note("period", reading.period), { role = DUE_ROLE }) else nil
+				if daily ~= nil then
+					local days = with(note("days", daily.period), { role = DUE_ROLE })
+					footer = if period ~= nil
+						then ui.node("row", { key = "captions", wrap = true, gap = "xs", justify = "between" }, { period, days })
+						else days
+				else
+					footer = period
 				end
 			else
 				spans = { ui.span(state.label, VALUE_TOKEN[state.level]) }
 			end
-			table.insert(children, gauge("spend", label(T.spend.row, T.spend.tip), nil, spans, "muted", period))
+			table.insert(children, gauge("spend", label(T.spend.row, T.spend.tip), nil, spans, "muted", footer))
+			if daily ~= nil then
+				table.insert(children, spend_chart(daily, chart_size))
+			end
 			if reading ~= nil and credits.state ~= "ok" then
 				table.insert(children, note("spend-status", state.label, VALUE_TOKEN[state.level]))
 			end
@@ -717,7 +756,13 @@ function M.new(ui: UI): View
 	-- credits, then the API block. Failed reads get a badge in the header
 	-- and a hint below it.
 	local function account_card(
-		account: any, key: string, f: F, h: history.History?, show_reset_details: boolean, reading: boolean
+		account: any,
+		key: string,
+		f: F,
+		h: history.History?,
+		show_reset_details: boolean,
+		reading: boolean,
+		spend_chart_size: string
 	): Node
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local windows = list(limits.windows)
@@ -807,7 +852,7 @@ function M.new(ui: UI): View
 			table.insert(body, if current_limits then note("banked", text, "success") else note("banked", T.last_reading(text)))
 		end
 
-		local api = if type(account.credits) == "table" then api_section(account, f) else nil
+		local api = if type(account.credits) == "table" then api_section(account, f, spend_chart_size) else nil
 		if api ~= nil then
 			table.insert(body, api)
 		end
@@ -862,22 +907,36 @@ function M.new(ui: UI): View
 		return ui.card(format.vendor_name(balance.vendor), body, balance_header(balance, key))
 	end
 
+	-- The preview keeps the height the Overview has when any card has bars.
+	local function has_days(cards: { Card }, f: F): boolean
+		for _, card in cards do
+			local credits = card.record.credits
+			if not card.balance and type(credits) == "table" and f.has_daily_spend(credits) then
+				return true
+			end
+		end
+		return false
+	end
+
 	local function edit_settings(): Node
 		return ui.button(T.empty.edit, { key = "edit", icon = "gear", actions = { click = "settings" } })
 	end
 
-	local function render_card(card: Card, f: F, opts: RenderOpts, show_reset_details: boolean): Node
+	-- Daily bars are two lines ("sm") in the grid, four ("md") in preview.
+	local function render_card(
+		card: Card, f: F, opts: RenderOpts, show_reset_details: boolean, spend_chart_size: string
+	): Node
 		if card.balance then
 			return balance_card(card.record, card.key, f, opts.history)
 		end
 		local reading = opts.refreshing_limits ~= nil and opts.refreshing_limits[card.record.id] == true
-		return account_card(card.record, card.key, f, opts.history, show_reset_details, reading)
+		return account_card(card.record, card.key, f, opts.history, show_reset_details, reading, spend_chart_size)
 	end
 
 	local function grid(cards: { Card }, selected: number, f: F, opts: RenderOpts, show_reset_details: boolean): Node
 		local nodes: { Node } = {}
 		for i, card in cards do
-			local node = render_card(card, f, opts, show_reset_details)
+			local node = render_card(card, f, opts, show_reset_details, "sm")
 			nodes[i] = if i == selected then with(node, { selected = true }) else node
 		end
 		local role = if #cards > 1 and card_columns(opts.pane_cols) == 2 then WIDE_CARDS_ROLE else CARDS_ROLE
@@ -1090,9 +1149,12 @@ function M.new(ui: UI): View
 		local show_reset_details = state.show_reset_details == true
 
 		if state.preview and cards ~= nil and #cards > 0 then
-			local role = if #cards >= 3 then PREVIEW_ROLE .. "-tall" else PREVIEW_ROLE
+			local role = PREVIEW_ROLE
+			if #cards >= 3 then
+				role ..= if has_days(cards, f) then "-tall-daily" else "-tall"
+			end
 			table.insert(page, ui.node("col", { key = "view", role = role }, {
-				render_card(cards[card_index(cards, state.card)], f, opts, show_reset_details),
+				render_card(cards[card_index(cards, state.card)], f, opts, show_reset_details, "md"),
 			}))
 			return layout(page, ui.node("row", { key = "preview-nav", justify = "between", align = "center", wrap = true }, {
 				legend(PREVIEW_LEGEND),

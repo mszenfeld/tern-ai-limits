@@ -31,8 +31,8 @@ stored API key.
 
 | GET endpoint | What it sends and reads |
 | --- | --- |
-| `https://api.anthropic.com/v1/organizations/analytics/cost` | Anthropic Admin key in `x-api-key`; organization costs since the cycle began. |
-| `https://api.openai.com/v1/organization/costs` | OpenAI Admin key as Bearer authorization; organization costs since the cycle began. |
+| `https://api.anthropic.com/v1/organizations/analytics/cost` | Anthropic Admin key in `x-api-key`; organization costs per day for the last 31 days. |
+| `https://api.openai.com/v1/organization/costs` | OpenAI Admin key as Bearer authorization; organization costs per day for the last 31 days. |
 | `https://openrouter.ai/api/v1/credits` | OpenRouter Management key as Bearer authorization; credits minus usage. |
 
 Requests run through `/usr/bin/curl -q --config -`. The URL and headers go to
@@ -46,11 +46,12 @@ because `tern.fetch` follows redirects and would forward `x-api-key`.
 ## What stays on disk
 
 The plugin's `kv.json` holds its `cache` and `history` entries. The cache
-holds display data: usage and balances, names and labels, states, times, and
-key names. It doesn't hold tokens, key values, credential paths, or raw
-responses. Digests separate readings for different profile directories,
-known Claude logins, and Keychain items. An upgrade from a version that
-handled CLI login files directly clears the old unbound readings.
+holds display data: usage and balances, API spend per day for the last 31
+days, names and labels, states, times, and key names. It doesn't hold tokens,
+key values, credential paths, or raw responses. Digests separate readings for
+different profile directories, known Claude logins, and Keychain items. An
+upgrade from a version that handled CLI login files directly clears the old
+unbound readings.
 
 Chart history keeps the main window's kind, model, reset time and length,
 plus time and usage samples. It stores one reading per two-hour slot (up to

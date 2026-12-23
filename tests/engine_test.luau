@@ -247,6 +247,7 @@ t.test("engine: transient cost failures carry the previous data and fetch time",
 		t.eq(record.state, case[2], "case " .. index)
 		t.eq(record.fetched_at, previous.fetched_at, "case " .. index)
 		t.eq(record.spent_usd, previous.spent_usd, "case " .. index)
+		t.eq({ record.daily_from, record.daily_usd }, { previous.daily_from, previous.daily_usd }, "case " .. index)
 		t.eq(record.attempted_at, iso(NOW + 31 * index), "case " .. index)
 	end
 end)

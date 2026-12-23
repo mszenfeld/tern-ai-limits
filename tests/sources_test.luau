@@ -10,8 +10,21 @@ local costs = require("../lib/sources/costs")
 local openrouter = require("../lib/sources/openrouter")
 
 local NOW = fixture.NOW
-local ANTHROPIC_BASE = fixture.ANTHROPIC_COST_URL .. "?starting_at=2026-10-10T00:00:00Z&limit=1000"
-local OPENAI_BASE = "https://api.openai.com/v1/organization/costs?start_time=1791590400&bucket_width=1d&limit=31"
+local ANTHROPIC_BASE = fixture.ANTHROPIC_COST_URL .. "?starting_at=2026-10-03T00:00:00Z&ending_at=2026-11-03T00:00:00Z&time_bucket_width=1d&limit=1000"
+local OPENAI_BASE = "https://api.openai.com/v1/organization/costs?start_time=1790985600&bucket_width=1d&limit=31"
+
+-- The 31 UTC days up to NOW's, Oct 3 – Nov 2.
+local FROM = util.parse_iso("2026-10-03T00:00:00Z") :: number
+local CYCLE_START = util.parse_iso("2026-10-10T00:00:00Z") :: number
+
+-- Expected 31-day USD series: `amounts` by day index, 0 for the others.
+local function days(amounts: { [number]: number }): { number }
+	local out = table.create(31, 0)
+	for index, amount in amounts do
+		out[index] = amount
+	end
+	return out
+end
 
 local function credits_spec(vendor: string, cycle_day: number?): any
 	return {
@@ -177,9 +190,11 @@ end)
 
 -- Costs (port of tests/test_costs.py)
 
-t.test("costs: Anthropic reports organization spend and the provider data time", function()
+t.test("costs: Anthropic reports the cycle's spend, its days and the provider data time", function()
 	local page = fixture.json("anthropic_cost.json")
-	t.eq({ costs.parse_anthropic({ page }) }, { 58.0, "2026-11-02T10:00:00Z" })
+	-- Oct 5 is before the cycle: it has its day, but no part in the total.
+	local daily = days({ [3] = 12, [18] = 30, [30] = 18, [31] = 10 })
+	t.eq({ costs.parse_anthropic({ page }, FROM, CYCLE_START) }, { 58.0, daily, "2026-11-02T10:00:00Z" })
 	local deps = keyed_deps()
 	json_route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", page)
 	local result = fetch_credits(deps, credits_spec("claude"))
@@ -192,6 +207,8 @@ t.test("costs: Anthropic reports organization spend and the provider data time",
 			cycle_start = "2026-10-10T00:00:00Z",
 			cycle_end = "2026-11-10T00:00:00Z",
 			data_as_of = "2026-11-02T10:00:00Z",
+			daily_from = "2026-10-03T00:00:00Z",
+			daily_usd = daily,
 		},
 	})
 	t.eq(deps.calls.http[1].url, ANTHROPIC_BASE)
@@ -204,12 +221,15 @@ end)
 
 t.test("costs: OpenAI reports the full organization spend across two pages", function()
 	local first, second = fixture.json("openai_costs_page1.json"), fixture.json("openai_costs_page2.json")
-	t.eq(costs.parse_openai({ first, second }), 237.0)
+	local cycle_start = util.parse_iso("2026-10-28T00:00:00Z") :: number
+	local daily = days({ [25] = 12.5, [26] = 150, [27] = 50, [28] = 37 })
+	t.eq({ costs.parse_openai({ first, second }, FROM, cycle_start) }, { 237.0, daily })
 	local deps = keyed_deps()
 	json_route(deps, OPENAI_BASE, "Bearer admin-oai-test", first)
 	json_route(deps, OPENAI_BASE .. "&page=page_2", "Bearer admin-oai-test", second)
-	local result = fetch_credits(deps, credits_spec("codex"))
+	local result = fetch_credits(deps, credits_spec("codex", 28))
 	t.eq({ result.state, result.data.spent_usd }, { "ok", 237.0 })
+	t.eq({ result.data.daily_from, result.data.daily_usd }, { "2026-10-03T00:00:00Z", daily })
 	t.eq(result.data.provider, "openai")
 	t.eq(result.data.data_as_of, nil)
 	t.eq(#deps.calls.http, 2)
@@ -220,17 +240,35 @@ end)
 t.test("costs: half-cent sums round half-even once", function()
 	local page = serde.decode(
 		"json",
-		[[{"data": [{"results": [{"amount": {"value": "1.005", "currency": "usd"}}, {"amount": {"value": 1.0, "currency": "USD"}}]}]}]]
+		[[{"data": [{"start_time": 1793491200, "results": [{"amount": {"value": "1.005", "currency": "usd"}}, {"amount": {"value": 1.0, "currency": "USD"}}]}]}]]
 	)
-	t.eq(costs.parse_openai({ page }), 2.0)
-	t.eq(costs.parse_openai({ { data = { { results = { { amount = { value = 0.004, currency = "USD" } }, { amount = { value = 20, currency = "eur" } }, { amount = { value = 0.004, currency = "usd" } } } } } } }), 0.01)
+	t.eq({ costs.parse_openai({ page }, FROM, CYCLE_START) }, { 2.0, days({ [30] = 2.0 }) })
+	-- Two days of 0.4 cents each: 0 cents a day, 1 cent together.
+	local function bucket(start_time: number, results: { any }): any
+		return { start_time = start_time, results = results }
+	end
+	t.eq({
+		costs.parse_openai({ { data = {
+			bucket(1793491200, { { amount = { value = 0.004, currency = "USD" } }, { amount = { value = 20, currency = "eur" } } }),
+			bucket(1793577600, { { amount = { value = 0.004, currency = "usd" } } }),
+		} } }, FROM, CYCLE_START),
+	}, { 0.01, days({}) })
+	-- With hourly rows, the UTC midnight opens a new day and reporting cycle.
+	local function row(starting_at: string, amount: string, currency: string): any
+		return { starting_at = starting_at, cost = { amount = amount, currency = currency } }
+	end
 	local anthropic = {
-		{ data_refreshed_at = "2026-11-02T12:00:00Z", data = { { cost = { amount = "0.4", currency = "USD" } }, { cost = { amount = "200", currency = "EUR" } } } },
-		{ data = { { cost = { amount = "0.4", currency = "USD" } } } },
+		{ data_refreshed_at = "2026-11-02T12:00:00Z", data = {
+			row("2026-11-01T23:00:00Z", "100", "USD"),
+			row("2026-11-02T00:00:00Z", "0.4", "USD"),
+			row("2026-11-02T00:00:00Z", "200", "EUR"),
+		} },
+		{ data = { row("2026-11-02T01:00:00Z", "0.4", "USD") } },
 	}
-	t.eq({ costs.parse_anthropic(anthropic) }, { 0.01, "2026-11-02T12:00:00Z" })
-	t.eq({ costs.parse_anthropic({}) }, { 0.0, nil })
-	t.eq(costs.parse_openai({}), 0.0)
+	local midnight = util.parse_iso("2026-11-02T00:00:00Z") :: number
+	t.eq({ costs.parse_anthropic(anthropic, FROM, midnight) }, { 0.01, days({ [30] = 1, [31] = 0.01 }), "2026-11-02T12:00:00Z" })
+	t.eq({ costs.parse_anthropic({}, FROM, CYCLE_START) }, { 0.0, days({}), nil })
+	t.eq({ costs.parse_openai({}, FROM, CYCLE_START) }, { 0.0, days({}) })
 end)
 
 t.test("costs: missing keys, unconfigured spend and Keychain failures", function()
@@ -274,34 +312,54 @@ end)
 t.test("costs: day 31 uses the clamped cycle start", function()
 	local now = util.parse_iso("2027-02-15T12:00:00Z") :: number
 	local deps = keyed_deps(nil, now)
-	json_route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", fixture.json("anthropic_cost.json"))
+	local function row(day: string): any
+		return { starting_at = day .. "T00:00:00Z", cost = { amount = "100", currency = "USD" } }
+	end
+	json_route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", { data = { row("2027-01-30"), row("2027-01-31"), row("2027-02-15") } })
 	local result = fetch_credits(deps, credits_spec("claude", 31), now)
 	t.eq(result.data.cycle_start, "2027-01-31T00:00:00Z")
-	t.truthy(has(deps.calls.http[1].url, "starting_at=2027-01-31T00:00:00Z"))
+	t.eq(result.data.spent_usd, 2.0, "Jan 30 belongs to the previous cycle")
+	t.eq(result.data.daily_usd, days({ [15] = 1, [16] = 1, [31] = 1 }))
+end)
+
+t.test("costs: one read covers a whole 31-day cycle and nothing outside its days", function()
+	local now = util.parse_iso("2026-10-31T23:59:59Z") :: number
+	local deps = keyed_deps(nil, now)
+	local function row(day: string): any
+		return { starting_at = day .. "T00:00:00Z", cost = { amount = "100", currency = "USD" } }
+	end
+	json_route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", {
+		data = { row("2026-09-30"), row("2026-10-01"), row("2026-10-31"), row("2026-11-01") },
+	})
+	local result = fetch_credits(deps, credits_spec("claude", 1), now)
+	t.truthy(has(deps.calls.http[1].url, "?starting_at=2026-10-01T00:00:00Z&ending_at=2026-11-01T00:00:00Z&"))
+	t.eq({ result.data.cycle_start, result.data.daily_from }, { "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z" })
+	t.eq({ result.data.spent_usd, result.data.daily_usd }, { 2.0, days({ [1] = 1, [31] = 1 }) })
 end)
 
 t.test("costs: encode cursors and never report incomplete pagination as spend", function()
 	local deps = keyed_deps()
 	json_route(deps, ANTHROPIC_BASE, "admin-ant-test", {
-		data = { { cost = { amount = "100", currency = "USD" } } },
+		data = { { starting_at = "2026-11-01T00:00:00Z", cost = { amount = "100", currency = "USD" } } },
 		has_more = true,
 		next_page = "p +&",
 	})
 	json_route(deps, ANTHROPIC_BASE .. "&page=p%20%2B%26", "admin-ant-test", {
-		data = { { cost = { amount = "200", currency = "USD" } } },
+		data = { { starting_at = "2026-11-02T00:00:00Z", cost = { amount = "200", currency = "USD" } } },
 		has_more = false,
 	})
 	local result = fetch_credits(deps, credits_spec("claude"))
 	t.eq({ result.state, result.data.spent_usd }, { "ok", 3.0 })
+	t.eq(result.data.daily_usd, days({ [30] = 1, [31] = 2 }), "the days of both pages")
 	t.eq(#deps.calls.http, 2)
 
-	local rows = { { cost = { amount = "100", currency = "USD" } } }
+	local rows = { { starting_at = "2026-11-01T00:00:00Z", cost = { amount = "100", currency = "USD" } } }
 	for _, case in { { { data = rows, has_more = true, next_page = "again" }, 20 }, { { data = rows, has_more = true }, 1 } } do
 		local paged = keyed_deps()
 		json_route(paged, fixture.ANTHROPIC_COST_URL, "admin-ant-test", case[1])
 		local incomplete = fetch_credits(paged, credits_spec("claude"))
 		t.eq({ incomplete.state, incomplete.reason }, { "error", "bad-response" })
-		t.eq(incomplete.data.spent_usd, nil, "partial totals aren't reported")
+		t.eq({ incomplete.data.spent_usd, incomplete.data.daily_usd }, {}, "partial totals aren't reported")
 		t.eq(#paged.calls.http, case[2])
 	end
 
@@ -312,13 +370,25 @@ t.test("costs: encode cursors and never report incomplete pagination as spend", 
 end)
 
 t.test("costs: invalid responses are bad-response", function()
-	for _, body in { "[1]", "{}", '{"data": "bad"}', '{"data": [{"cost": {"currency": "USD", "amount": "bad"}}]}', '{"data": [1]}', "null" } do
+	for _, body in {
+		"[1]",
+		"{}",
+		'{"data": "bad"}',
+		'{"data": [{"starting_at": "2026-11-01T00:00:00Z", "cost": {"currency": "USD", "amount": "bad"}}]}',
+		'{"data": [{"cost": {"currency": "USD", "amount": "100"}}]}',
+		'{"data": [1]}',
+		"null",
+	} do
 		local deps = keyed_deps()
 		fake.route(deps, fixture.ANTHROPIC_COST_URL, "admin-ant-test", { status = 200, body = body })
 		local result = fetch_credits(deps, credits_spec("claude"))
 		t.eq({ result.state, result.reason }, { "error", "bad-response" }, body)
 		t.eq(result.data.key_name, "AI_LIMITS_ANTHROPIC_ADMIN_KEY", body)
 	end
+	local undated = keyed_deps()
+	json_route(undated, OPENAI_BASE, "Bearer admin-oai-test", { data = { { results = {} } } })
+	local result = fetch_credits(undated, credits_spec("codex"))
+	t.eq({ result.state, result.reason }, { "error", "bad-response" }, "a bucket without its day")
 end)
 
 -- OpenRouter (port of tests/test_openrouter.py)

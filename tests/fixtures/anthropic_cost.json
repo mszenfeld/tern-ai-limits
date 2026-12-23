@@ -1,5 +1,10 @@
 {
-  "data": [{"cost": {"amount": "5800.000000", "currency": "USD"}}],
+  "data": [
+    {"starting_at": "2026-10-20T00:00:00Z", "ending_at": "2026-10-21T00:00:00Z", "cost": {"amount": "3000.000000", "currency": "USD"}},
+    {"starting_at": "2026-11-01T00:00:00Z", "ending_at": "2026-11-02T00:00:00Z", "cost": {"amount": "1800.000000", "currency": "USD"}},
+    {"starting_at": "2026-10-05T00:00:00Z", "ending_at": "2026-10-06T00:00:00Z", "cost": {"amount": "1200.000000", "currency": "USD"}},
+    {"starting_at": "2026-11-02T00:00:00Z", "ending_at": "2026-11-03T00:00:00Z", "cost": {"amount": "1000.000000", "currency": "USD"}}
+  ],
   "has_more": false,
   "data_refreshed_at": "2026-11-02T10:00:00Z"
 }

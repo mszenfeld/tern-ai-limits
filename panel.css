@@ -8,12 +8,22 @@
 }
 
 /* Keep the popup the same size when a card from a taller Overview opens. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall'])) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview-tall'])) {
 	--ai-limits-glimpse-height: 1000px;
+}
+
+/* Two rows of cards with daily spend bars need more. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall-daily'])):has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.daily'], [data-role='ai-limits.preview-tall-daily'])) {
+	--ai-limits-glimpse-height: 1088px;
 }
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.preview'] .sf-chart {
 	--ph: clamp(168px, calc(min(var(--ai-limits-glimpse-height, 760px), 100vh) * 0.42), 420px);
+}
+
+/* A preview with daily spend bars takes their height from the trend. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.preview']:has([data-role='ai-limits.daily']) .sf-chart {
+	--ph: clamp(168px, calc(min(var(--ai-limits-glimpse-height, 760px), 100vh) * 0.42 - 80px), 420px);
 }
 
 /* The two plot rows share the extra viewport height. */
@@ -23,6 +33,11 @@
 	--ai-limits-gauge-gap: 2px;
 	--ai-limits-plot-height: clamp(76px, calc(76px + (100vh - 1000px) / 2), 104px);
 	--ai-limits-reset-caption: none;
+}
+
+/* The daily spend bars come before taller plots. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card:nth-child(3)):has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily']) {
+	--ai-limits-plot-height: clamp(68px, calc(68px + (100vh - 1056px) / 2), 104px);
 }
 
 /* The dock already shows Esc. Use the extra line for the cards. */
@@ -155,6 +170,16 @@
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.reset-caption'] {
 	display: var(--ai-limits-reset-caption, block);
+}
+
+/* Daily spend bars fill the row. Days before the reporting cycle, which the
+   total leaves out, step back behind the cycle's. */
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily'] .b {
+	max-width: none;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily'] .b[data-tone='muted'] {
+	opacity: 0.4;
 }
 
 /* The OpenRouter balance is its card's one figure: drawn as a stat tile's

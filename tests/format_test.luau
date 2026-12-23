@@ -11,6 +11,9 @@ end
 
 local NOW = util.parse_iso("2026-11-02T13:49:00Z") :: number
 local f = format.new(NOW, utc)
+local west_of_utc = format.new(NOW, function(ts: number)
+	return utc(ts - 7 * 3600)
+end)
 
 t.test("format: level boundaries", function()
 	for _, case in { { 19.9, "bad" }, { 20, "warn" }, { 44.9, "warn" }, { 45, "good" }, { 100, "good" }, { -1, "bad" } } do
@@ -59,7 +62,7 @@ t.test("format: money and numbers in en-US", function()
 	t.eq(f.number(-2500), "-2,500")
 end)
 
-t.test("format: reset, cycle and ago in local time", function()
+t.test("format: resets use local time, cycles use UTC, and ago shows elapsed time", function()
 	t.eq(f.reset("2026-11-02T18:59:00Z"), "18:59", "under 24 h")
 	t.eq(f.reset("2026-11-03T13:48:59Z"), "13:48", "just under 24 h")
 	t.eq(f.reset("2026-11-04T17:59:00Z"), "Wed 17:59", "over 24 h")
@@ -68,7 +71,7 @@ t.test("format: reset, cycle and ago in local time", function()
 	t.eq(f.reset("2026-10-30T09:05:00Z"), "Fri 09:05", "days ago")
 	t.eq(f.reset(nil), nil)
 	t.eq(f.reset("garbage"), nil)
-	t.eq(f.cycle("2026-11-10T00:00:00Z"), "Nov 10")
+	t.eq(west_of_utc.cycle("2026-11-10T00:00:00Z"), "Nov 10")
 	t.eq(f.cycle("2026-01-01T00:00:00Z"), "Jan 1")
 	t.eq(f.cycle(nil), nil)
 	t.eq(f.ago(12.7), "12 s")
@@ -86,7 +89,6 @@ t.test("format: local time comes from the injected converter", function()
 		return utc(ts + 7200)
 	end)
 	t.eq(plus_two.reset("2026-11-02T18:59:00Z"), "20:59")
-	t.eq(plus_two.cycle("2026-11-09T23:00:00Z"), "Nov 10")
 	local reset = util.parse_iso("2026-11-02T23:30:00Z") :: number
 	t.eq(f.reset_date(reset), "Mon, Nov 2 · 23:30")
 	t.eq(plus_two.reset_date(reset), "Tue, Nov 3 · 01:30", "weekday, date and time all follow local time")
@@ -253,11 +255,11 @@ t.test("format: names and source descriptions carry no paths", function()
 	t.eq(f.source_description(claude, "limits"), "Claude Code status line snapshot")
 	t.eq(
 		f.source_description(claude, "credits"),
-		"Anthropic Usage and Cost Analytics API (Admin key K) · organization spend since the cycle began"
+		"Anthropic Usage and Cost Analytics API (Admin key K) · organization spend per day, last 31 days"
 	)
 	local codex = { vendor = "codex", credits = { provider = "openai" } }
 	t.eq(f.source_description(codex, "limits"), "Codex App Server · account/rateLimits/read")
-	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · organization spend since the cycle began")
+	t.eq(f.source_description(codex, "credits"), "OpenAI Costs API · organization spend per day, last 31 days")
 	local broken = { vendor = nil, limits = { reason = "invalid-config" } }
 	t.eq(f.source_description(broken, "limits"), "Plugin settings (config.json)")
 	t.eq(format.text.source.openrouter("AI_LIMITS_OPENROUTER_KEY"), "OpenRouter /api/v1/credits (key AI_LIMITS_OPENROUTER_KEY)")
@@ -291,14 +293,35 @@ t.test("format: API spend names the cycle it covers; zero is an amount, kept rea
 	)
 	t.eq(reading("ok", 0, "2026-11-02T13:49:01Z").current, true, "still running a second before")
 	t.eq(f.spend({ state = "ok", spent_usd = 58 }), { amount = "$58.00", current = true }, "no start, no period")
-	local plus_two = format.new(NOW, function(ts: number)
-		return utc(ts + 7200)
-	end)
-	t.eq(plus_two.spend({ state = "ok", spent_usd = 1, cycle_start = "2026-10-09T23:00:00Z" }).period, "organization total since Oct 10")
+	t.eq(
+		west_of_utc.spend({ state = "ok", spent_usd = 1, cycle_start = "2026-10-10T00:00:00Z" }).period,
+		"organization total since Oct 10"
+	)
 	t.eq(
 		f.state_text({ state = "not-configured" }, "credits", "codex").hint,
 		"Add a credits block to this account to show its organization's API spend."
 	)
+end)
+
+t.test("format: daily spend is dated by UTC day and marks the days before the cycle", function()
+	local function record(daily: { number }, cycle_start: string?): any
+		return { daily_from = "2026-10-30T00:00:00Z", daily_usd = daily, cycle_start = cycle_start }
+	end
+	t.eq(format.daily_spend(record({ 2, 0, 1234.5, -1 }, "2026-11-01T00:00:00Z")), {
+		period = "by day (UTC), Oct 30 – Nov 2",
+		days = {
+			{ amount = 2, title = "Fri, Oct 30 · $2.00 · before this cycle", earlier = true },
+			{ amount = 0, title = "Sat, Oct 31 · $0.00 · before this cycle", earlier = true },
+			{ amount = 1234.5, title = "Sun, Nov 1 · $1,234.50", earlier = false },
+			{ amount = -1, title = "Mon, Nov 2 · -$1.00", earlier = false },
+		},
+	})
+	t.eq(format.daily_spend(record({ 0 }, nil)), {
+		period = "by day (UTC), Oct 30 – Oct 30",
+		days = { { amount = 0, title = "Fri, Oct 30 · $0.00", earlier = false } },
+	}, "zero days still get a bar and date")
+	t.eq(format.daily_spend(record({}, nil)), nil, "no days")
+	t.eq(format.daily_spend({ state = "ok", spent_usd = 58 }), nil, "a reading cached before days were read")
 end)
 
 t.test("format: each vendor's API balance is a fixed provider billing page", function()

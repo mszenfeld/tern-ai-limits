@@ -18,6 +18,12 @@ export type BalanceLink = { url: string, site: string }
 -- reporting cycle it covers (nil without a start).
 export type Spend = { amount: string, current: boolean, period: string? }
 
+-- One UTC day of API spend: its amount in USD, its tooltip, and whether it
+-- comes before the reporting cycle, whose total leaves it out.
+export type SpendDay = { amount: number, title: string, earlier: boolean }
+
+export type DailySpend = { period: string, days: { SpendDay } }
+
 -- Helpers bound to one moment (`now`, UTC epoch seconds) and one local-time
 -- converter (`localtime(t)` returns an os.date("*t") table), plus the
 -- time-independent helpers of this module.
@@ -29,6 +35,7 @@ export type F = {
 	reset_date: (t: number) -> string,
 	cycle: (iso: any) -> string?,
 	spend: (credits: any) -> Spend?,
+	has_daily_spend: (credits: any) -> boolean,
 	ago: (seconds: number) -> string,
 	since: (iso: any) -> string?,
 	countdown: (iso: any) -> string?,
@@ -66,6 +73,7 @@ local API_BALANCE: { [string]: BalanceLink } = {
 
 local WEEKDAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+local DAY_SECONDS = 86400
 
 local function plural(n: number, one: string, many: string): string
 	return tostring(n) .. " " .. (if n == 1 then one else many)
@@ -137,6 +145,13 @@ M.text = {
 		cycle_ended = function(to: string): string
 			return "This reading is from the reporting cycle that ended " .. to .. "."
 		end,
+		daily = function(from: string, to: string): string
+			return "by day (UTC), " .. from .. " – " .. to
+		end,
+		day = function(day: string, amount: string, earlier: boolean): string
+			return day .. " · " .. amount .. (if earlier then " · before this cycle" else "")
+		end,
+		daily_aria = "API spend per day over the last 31 days",
 		tip = "Costs the provider has reported for the API organization that owns the Admin key since the "
 			.. "reporting cycle began. Costs can arrive hours late, and accounts in one organization show the "
 			.. "same total. This is not a balance: View API balance opens the provider's billing page.",
@@ -359,10 +374,10 @@ M.text = {
 		anthropic_spend = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API"
 				.. M.key_source("Admin key", name, service)
-				.. " · organization spend since the cycle began"
+				.. " · organization spend per day, last 31 days"
 		end,
 		openai_spend = function(name: any, service: any): string
-			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · organization spend since the cycle began"
+			return "OpenAI Costs API" .. M.key_source("Admin key", name, service) .. " · organization spend per day, last 31 days"
 		end,
 		openrouter = function(name: any, service: any): string
 			return "OpenRouter /api/v1/credits" .. M.key_source("key", name, service)
@@ -431,6 +446,40 @@ function M.number(value: any): string
 	end
 	local text, negative = decimal(n, true)
 	return (if negative then "-" else "") .. text
+end
+
+-- "Nov 2" for a day counted from the Unix epoch, in UTC.
+local function utc_day(day_index: number): string
+	local _, month, day = util.civil_from_days(day_index)
+	return MONTHS[month] .. " " .. tostring(day)
+end
+
+local function daily_start(credits: any): number?
+	local amounts = credits.daily_usd
+	return if type(amounts) == "table" and #amounts > 0 then util.parse_iso(credits.daily_from) else nil
+end
+
+-- Keep every reported day, including zeros. The cycle total and days are
+-- rounded independently, so even a row of all zeros can accompany spend.
+function M.daily_spend(credits: any): DailySpend?
+	local from = daily_start(credits)
+	if from == nil then
+		return nil
+	end
+	local amounts: { number } = credits.daily_usd
+	local count = #amounts
+	local first = from // DAY_SECONDS
+	local cycle_start = util.parse_iso(credits.cycle_start)
+	local days: { SpendDay } = table.create(count)
+	for index = 1, count do
+		local offset = index - 1
+		local day = first + offset
+		local date = WEEKDAYS[(day + 4) % 7 + 1] .. ", " .. utc_day(day)
+		local amount = amounts[index]
+		local earlier = cycle_start ~= nil and from + offset * DAY_SECONDS < cycle_start
+		days[index] = { amount = amount, title = T.spend.day(date, M.money(amount), earlier), earlier = earlier }
+	end
+	return { period = T.spend.daily(utc_day(first), utc_day(first + count - 1)), days = days }
 end
 
 -- How full a window is from its percentage left.
@@ -684,26 +733,30 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		)
 	end
 
-	-- "Nov 10", in local time.
+	-- "Nov 10". A reporting cycle's bounds are UTC midnights, so are its dates.
 	local function cycle(iso: any): string?
 		local t = parse(iso)
-		if t == nil then
-			return nil
-		end
-		local lt = localtime(t)
-		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day)
+		return if t ~= nil then utc_day(t // DAY_SECONDS) else nil
 	end
 
-	-- What a spend record reads, or nil without an amount; zero is one. Its
-	-- cycle reads from its start while it runs, start to end once it ended.
-	local function spend(credits: any): Spend?
+	local function spend_status(credits: any): (number?, boolean, boolean)
 		local spent = util.finite(credits.spent_usd)
+		if spent == nil then
+			return nil, false, false
+		end
+		local ended = util.has_elapsed(credits.cycle_end, now)
+		return spent, credits.state == "ok" and not ended, ended
+	end
+
+	-- What a spend record reads, or nil without an amount; zero is one. The
+	-- period shows the UTC start date and, once ended, the UTC end date.
+	local function spend(credits: any): Spend?
+		local spent, current, ended = spend_status(credits)
 		if spent == nil then
 			return nil
 		end
-		local ended = util.has_elapsed(credits.cycle_end, now)
-		local current = credits.state == "ok" and not ended
-		local from, to = cycle(credits.cycle_start), if ended then cycle(credits.cycle_end) else nil
+		local from = cycle(credits.cycle_start)
+		local to = if ended then cycle(credits.cycle_end) else nil
 		local amount = M.money(spent)
 		return {
 			amount = if current then amount else T.last_reading(amount),
@@ -768,6 +821,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		reset_date = reset_date,
 		cycle = cycle,
 		spend = spend,
+		has_daily_spend = function(credits: any): boolean
+			local _, current = spend_status(credits)
+			return current and daily_start(credits) ~= nil
+		end,
 		ago = M.ago,
 		since = since,
 		countdown = countdown,
