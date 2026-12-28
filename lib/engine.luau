@@ -41,6 +41,7 @@ export type Engine = {
 	payload: Payload,
 	refreshing: boolean,
 	refreshing_limits: { [string]: boolean }?,
+	refresh_jobs: { Job }?,
 	openrouter_available: boolean,
 	last_probe: number?,
 	store_error: string?,
@@ -383,6 +384,17 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 					self.unchecked_claude[key] = true
 				end
 			end
+			-- Include Claude jobs without a cached reading and restore the
+			-- reading indicator for jobs that already finished.
+			local jobs, limits = self.refresh_jobs, self.refreshing_limits
+			if jobs ~= nil and limits ~= nil then
+				for _, job in jobs do
+					if is_claude_limits(job) and job.spec ~= nil then
+						self.unchecked_claude[job.key] = true
+						limits[job.spec.id] = true
+					end
+				end
+			end
 			self:publish()
 		end
 		return
@@ -453,6 +465,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 
 	self.refreshing = true
 	self.refreshing_limits = refreshing_limits
+	self.refresh_jobs = due_jobs
 	self:publish()
 	self.generation += 1
 	local gen = self.generation
@@ -461,6 +474,8 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 	local pending = #due_jobs
 	local results: { [string]: SourceResult } = {}
 	local usage_attempts: { [string]: UsageAttempt } = {}
+	local merged: { [string]: boolean } = {}
+	local starting = true
 	local finished = false
 	local auto_openrouter = self.settings.openrouter == nil
 	local openrouter_key = (self.settings.keys or {})[openrouter.KEY_NAME]
@@ -468,6 +483,44 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 
 	local function alive(): boolean
 		return gen == self.generation and not finished and deps.monotonic_ms() <= deadline
+	end
+
+	-- Merge each source once: a second merge would take the new record for the
+	-- previous reading.
+	local function merge_job(job: Job)
+		if merged[job.key] then
+			return
+		end
+		local outcome = results[job.key] or result.make("timeout")
+		if job.kind == "balance" then
+			self.last_probe = now
+			self.openrouter_available = outcome.state ~= "skip" and outcome.reason ~= "openrouter-key-missing"
+		end
+		if job.kind == "balance" and outcome.state == "skip" then
+			sources[job.key] = nil
+		else
+			local record = merge(job, sources[job.key], outcome, attempted_at, usage_attempts[job.key])
+			record.binding = self.bindings[job.key]
+			sources[job.key] = record
+			if not self.queued_panel or not is_claude_limits(job) then
+				self.unchecked_claude[job.key] = nil
+			end
+		end
+		merged[job.key] = true
+	end
+
+	-- Show a finished source while others are still being read. finish() saves
+	-- the cache once, and retries and reports a failed merge.
+	local function show(job: Job)
+		if not pcall(merge_job, job) then
+			return
+		end
+		if refreshing_limits ~= nil and job.kind == "windows" and job.spec ~= nil and not self.unchecked_claude[job.key] then
+			refreshing_limits[job.spec.id] = nil
+		end
+		if not starting then
+			self:publish()
+		end
 	end
 
 	local function finish()
@@ -480,20 +533,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 		end
 		local ok = pcall(function()
 			for _, job in due_jobs do
-				local outcome = results[job.key] or result.make("timeout")
-				if job.kind == "balance" then
-					self.last_probe = now
-					if outcome.state == "skip" then
-						self.openrouter_available = false
-						sources[job.key] = nil
-						continue
-					end
-					self.openrouter_available = outcome.reason ~= "openrouter-key-missing"
-				end
-				local record = merge(job, sources[job.key], outcome, attempted_at, usage_attempts[job.key])
-				record.binding = self.bindings[job.key]
-				sources[job.key] = record
-				self.unchecked_claude[job.key] = nil
+				merge_job(job)
 			end
 			save(self, current)
 		end)
@@ -502,6 +542,7 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 		end
 		self.refreshing = false
 		self.refreshing_limits = nil
+		self.refresh_jobs = nil
 		self:publish()
 		local queued, panel = self.queued_usage, self.queued_panel
 		self.queued_usage, self.queued_panel = nil, nil
@@ -531,6 +572,8 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 			pending -= 1
 			if pending == 0 then
 				finish()
+			elseif results[job.key] ~= nil then
+				show(job)
 			end
 		end
 
@@ -570,6 +613,12 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 				done(result.make("error", "bad-response"))
 			end
 		end
+	end
+
+	-- Sources that finished while the others were being started.
+	starting = false
+	if not finished and next(merged) ~= nil then
+		self:publish()
 	end
 end
 
