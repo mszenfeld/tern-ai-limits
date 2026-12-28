@@ -488,3 +488,35 @@ t.test("Claude /usage: an API-key login is rejected before opening a terminal", 
 	t.eq(engine.payload.accounts[1].limits.reason, "claude-usage-login")
 	t.eq(engine.payload.accounts[1].limits.fetched_at, nil)
 end)
+
+t.test("Claude /usage: a weekly reset in the next year carries the year", function()
+	local now = util.parse_iso("2026-12-28T08:05:00Z") :: number
+	t.eq(read_terminal(table.concat({
+		"Current session · 2x", "0% used", "",
+		"Current week (all models) · 2x", "0% used", "Resets Jan 1, 2027 at 9am (UTC) · day 3 of 7",
+		"Up to 2x usage until Jan 3, 4pm PT · Terms apply: clau.de/2x-terms", "",
+		"Current week (Fable)", "0% used", "Resets Jan 1, 2027 at 9am (UTC)",
+	}, "\r\n"), now), {
+		{ kind = "session", used_pct = 0 },
+		{ kind = "week", used_pct = 0, reset_at = "2027-01-01T09:00:00Z" },
+	})
+	for _, reset in { "Jan 1, 2026 at 9am", "Jan 1, 2028 at 9am", "Jan 1, 27 at 9am" } do
+		t.eq(read_terminal("Current week\r\n0% used\r\nResets " .. reset .. " (UTC)", now), nil, reset)
+	end
+end)
+
+t.test("Claude on panel open: a weekly reset in the next year is read before the deadline", function()
+	local deps, pty, _, engine = setup()
+	pty.startup = '❯ Try "edit a file"'
+	pty.output = (string.gsub(QUOTAS, "Jan (%d) at", "Jan %1, 2027 at"))
+	engine:refresh("panel")
+	next_timer(deps)
+	next_timer(deps)
+	t.falsy(engine.refreshing, "finish on the rendered values, not the deadline")
+	t.eq(fake.pending_timers(deps), 0)
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.state, "ok")
+	t.eq(limits.windows[2].reset_at, "2027-01-03T09:00:00Z")
+	t.eq(widgets.view(engine.payload, "synergy", format.new(NOW, deps.localtime)).text, "Synergy 0%")
+	fake.check(deps)
+end)
