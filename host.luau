@@ -64,7 +64,8 @@ end
 
 local function record_history()
 	local invalidated = not engine.settings.failed and history_module.reconcile(history, engine_module.history_bindings(engine))
-	local recorded = history_module.record(history, engine.payload, deps.now())
+	-- The refresh saves the cache before publishing its final readings.
+	local recorded = not engine.refreshing and history_module.record(history, engine.payload, deps.now())
 	if (invalidated or recorded) and not pcall(tern.kv.set, "history", history) then
 		tern.log.warn("ai-limits: history not saved")
 	end

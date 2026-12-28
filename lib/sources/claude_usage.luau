@@ -23,7 +23,11 @@ local function reset_time(row: string, now: number, duration: number): number?
 	if stamp == nil then
 		return nil
 	end
-	local month, day, clock = string.match(stamp, "^(%a%a%a)%s+(%d%d?)%s+at%s+(.+)$")
+	-- Claude names the year once a reset falls in another one.
+	local month, day, year, clock = string.match(stamp, "^(%a%a%a)%s+(%d%d?),%s+(%d%d%d%d)%s+at%s+(.+)$")
+	if month == nil then
+		month, day, clock = string.match(stamp, "^(%a%a%a)%s+(%d%d?)%s+at%s+(.+)$")
+	end
 	local face = clock or stamp
 	local hour, minute, meridiem = string.match(face, "^(%d%d?):(%d%d)%s*([ap]m)$")
 	if hour == nil then
@@ -46,9 +50,13 @@ local function reset_time(row: string, now: number, duration: number): number?
 		if mo == nil or d == nil or d < 1 then
 			return nil
 		end
-		local y, current_month = util.civil_from_days(today)
-		if current_month == 12 and mo == 1 then
-			y += 1
+		local explicit_year = tonumber(year)
+		local y: number
+		if explicit_year == nil then
+			local this_year, this_month = util.civil_from_days(today)
+			y = if this_month == 12 and mo == 1 then this_year + 1 else this_year
+		else
+			y = explicit_year
 		end
 		if d > util.days_in_month(y, mo) then
 			return nil

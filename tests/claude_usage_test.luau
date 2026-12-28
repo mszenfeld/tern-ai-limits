@@ -488,3 +488,173 @@ t.test("Claude /usage: an API-key login is rejected before opening a terminal", 
 	t.eq(engine.payload.accounts[1].limits.reason, "claude-usage-login")
 	t.eq(engine.payload.accounts[1].limits.fetched_at, nil)
 end)
+
+t.test("Claude /usage: a weekly reset in the next year carries the year", function()
+	local now = util.parse_iso("2026-12-28T08:05:00Z") :: number
+	t.eq(read_terminal(table.concat({
+		"Current session · 2x", "0% used", "",
+		"Current week (all models) · 2x", "0% used", "Resets Jan 1, 2027 at 9am (UTC) · day 3 of 7",
+		"Up to 2x usage until Jan 3, 4pm PT · Terms apply: clau.de/2x-terms", "",
+		"Current week (Fable)", "0% used", "Resets Jan 1, 2027 at 9am (UTC)",
+	}, "\r\n"), now), {
+		{ kind = "session", used_pct = 0 },
+		{ kind = "week", used_pct = 0, reset_at = "2027-01-01T09:00:00Z" },
+	})
+	for _, reset in { "Jan 1, 2026 at 9am", "Jan 1, 2028 at 9am", "Jan 1, 27 at 9am" } do
+		t.eq(read_terminal("Current week\r\n0% used\r\nResets " .. reset .. " (UTC)", now), nil, reset)
+	end
+end)
+
+t.test("Claude on panel open: a weekly reset in the next year is read before the deadline", function()
+	local deps, pty, _, engine = setup()
+	pty.startup = '❯ Try "edit a file"'
+	pty.output = (string.gsub(QUOTAS, "Jan (%d) at", "Jan %1, 2027 at"))
+	engine:refresh("panel")
+	next_timer(deps)
+	next_timer(deps)
+	t.falsy(engine.refreshing, "finish on the rendered values, not the deadline")
+	t.eq(fake.pending_timers(deps), 0)
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.state, "ok")
+	t.eq(limits.windows[2].reset_at, "2027-01-03T09:00:00Z")
+	t.eq(widgets.view(engine.payload, "synergy", format.new(NOW, deps.localtime)).text, "Synergy 0%")
+	fake.check(deps)
+end)
+
+t.test("Claude on panel open: a finished account is shown while another one is still being read", function()
+	for _, case in { "status line", "/usage" } do
+		local deps, pty, store, engine = setup()
+		deps.claude_auth[DEFAULT] = deps.claude_auth[DIR]
+		pty.startup = '❯ Try "edit a file"'
+		pty.outputs[DIR] = QUOTAS .. "\r\nRefreshing usage…"
+		if case == "status line" then
+			write_snapshot(deps, OTHER_FILE, NOW - 10, 0)
+		else
+			pty.outputs[""] = (string.gsub(QUOTAS, "100%%used", "0%%used", 1))
+		end
+		local published = 0
+		engine:on_change(function()
+			published += 1
+		end)
+		engine:refresh("panel")
+		if case == "/usage" then
+			for _ = 1, 4 do
+				next_timer(deps)
+			end
+		end
+
+		t.truthy(engine.refreshing, case)
+		t.eq(engine.refreshing_limits, { synergy = true }, case)
+		t.eq(published, 2, case)
+		t.eq(engine.payload.accounts[1].limits.windows, {}, "an unchecked login stays hidden")
+		local other = engine.payload.accounts[2].limits
+		t.eq(other.state, "ok", case)
+		t.eq(other.windows[1].remaining_pct, 100, case)
+		t.eq(store.saves, 0, "the cache is saved once, when the refresh ends")
+
+		while engine.refreshing do
+			next_timer(deps)
+		end
+		t.eq(engine.refreshing_limits, nil, case)
+		t.eq(engine.payload.accounts[1].limits.reason, "claude-usage-timeout", case)
+		t.eq(engine.payload.accounts[2].limits, other, case)
+		t.eq(store.saves, 1, case)
+		local saved = store.saved().sources["other:limits"]
+		t.eq(saved.state, "ok", case)
+		t.eq(saved.manual_attempted_at, if case == "/usage" then util.iso_utc(NOW) else nil, case)
+		fake.check(deps)
+	end
+end)
+
+t.test("Claude on panel open: a queued login check hides an in-flight reading from the previous login", function()
+	for _, case in { "cold", "cached" } do
+		local deps, pty, _, engine = setup(nil, 60)
+		deps.claude_auth[DEFAULT] = {
+			status = 0,
+			stdout = '{"loggedIn":true,"authMethod":"claude.ai","email":"before@example.test"}',
+		}
+		write_snapshot(deps, OTHER_FILE, NOW - 300, 20)
+		if case == "cached" then
+			fake.set_now(deps, NOW - 60)
+			engine:refresh("force")
+			t.eq(engine.payload.accounts[2].limits.windows[1].remaining_pct, 80)
+			fake.set_now(deps, NOW)
+		end
+		pty.startup = '❯ Try "edit a file"'
+		pty.outputs[DIR] = QUOTAS .. "\r\nRefreshing usage…"
+		engine:refresh("due")
+		t.eq(pty.profiles, { DIR, "" }, "both PTYs start after the initial login checks")
+
+		local published = {}
+		engine:on_change(function()
+			table.insert(published, engine.payload.accounts[2].limits.windows)
+		end)
+		engine:refresh("panel")
+		deps.claude_auth[DEFAULT] = fake.HANG
+		for _ = 1, 4 do
+			next_timer(deps)
+		end
+		t.eq(pty.controls, { "usage\n", "usage\n", "quit\n" }, "the default profile finishes first")
+		t.truthy(engine.refreshing, case)
+		t.eq(engine.refreshing_limits, { synergy = true, other = true }, case)
+
+		next_timer(deps)
+		t.eq(#deps.hung, 1, "the panel is waiting for the new login check")
+		for _, windows in published do
+			t.eq(windows, {}, case .. ": no publication before the new login check may expose old windows")
+		end
+		fake.release(deps, 1, {
+			status = 0,
+			stdout = '{"loggedIn":true,"authMethod":"claude.ai","email":"after@example.test"}',
+		})
+		t.falsy(engine.refreshing, case)
+		t.eq(engine.payload.accounts[2].limits.reason, "claude-login-changed", case)
+		t.eq(engine.payload.accounts[2].limits.windows, {}, case)
+		fake.check(deps)
+	end
+end)
+
+t.test("Claude on panel open: a shown profile is hidden again until the queued login check", function()
+	local deps, pty, _, engine = setup()
+	local auth = deps.claude_auth[DIR]
+	deps.claude_auth[DEFAULT] = auth
+	pty.startup = '❯ Try "edit a file"'
+	pty.outputs[DIR] = QUOTAS .. "\r\nRefreshing usage…"
+	engine:refresh("due")
+	for _ = 1, 4 do
+		next_timer(deps)
+	end
+	local reading = engine.payload.accounts[2].limits
+	t.eq(reading.reading_source, "claude-usage")
+	t.eq(reading.windows[1].remaining_pct, 0)
+	t.eq(engine.refreshing_limits, { synergy = true })
+
+	engine:refresh("panel")
+	t.eq(engine.payload.accounts[2].limits.windows, {})
+	t.eq(engine.refreshing_limits, { synergy = true, other = true })
+	deps.claude_auth[DEFAULT] = fake.HANG
+	fake.set_now(deps, NOW + 15)
+	next_timer(deps)
+	t.eq(engine.payload.accounts[2].limits.windows, {}, "the queued login check hasn't answered yet")
+	t.eq(#deps.hung, 1)
+
+	fake.release(deps, 1, auth)
+	t.falsy(engine.refreshing)
+	t.eq(engine.refreshing_limits, nil)
+	t.eq(engine.payload.accounts[2].limits.windows, reading.windows)
+	t.eq(engine.payload.accounts[2].limits.fetched_at, reading.fetched_at)
+	t.eq(pty.profiles, { DIR, "" }, "rechecking the login inside the cooldown doesn't relaunch either profile")
+	fake.check(deps)
+end)
+
+t.test("Claude on panel open: an auth timeout is published without a queued panel open", function()
+	local deps, pty, _, engine = setup()
+	deps.claude_auth[DIR] = { timed_out = true }
+	engine:refresh("panel")
+	t.falsy(engine.refreshing)
+	local limits = engine.payload.accounts[1].limits
+	t.eq(limits.state, "timeout")
+	t.eq(limits.reason, "claude-auth-timeout")
+	t.eq(pty.calls, 0)
+	fake.check(deps)
+end)
