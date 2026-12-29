@@ -151,8 +151,10 @@ It has been tested with Kimi Code CLI 2.11.1.
 You see the five-hour window and the month. Kimi removed the weekly limit in
 December 2026; AI Limits shows one if your account still reports it. The month
 is the quota your whole Kimi membership shares, so chats and other Kimi
-products use it up too. It renews every 30 days on a monthly plan. The chart
-follows the month. Set `plan` if you want a label.
+products use it up too. Kimi reports when the month ends but not when it
+began: some subscriptions renew every 30 days, others on the same day of each
+month. AI Limits assumes the longer of the two, so the even pace can be up to
+three days off. The chart follows the month. Set `plan` if you want a label.
 
 ## Choose which accounts to show
 

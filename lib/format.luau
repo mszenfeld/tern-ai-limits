@@ -536,7 +536,7 @@ function M.window_label(window: any): string
 		local seconds = util.finite(window.seconds)
 		label = if seconds == nil
 			then "Window"
-			elseif seconds == 30 * DAY_SECONDS then T.window.month
+			elseif seconds == 30 * DAY_SECONDS or seconds == 31 * DAY_SECONDS then T.window.month
 			else T.window.hours(math.round(seconds / 3600))
 	end
 	if type(window.model) == "string" and window.model ~= "" then

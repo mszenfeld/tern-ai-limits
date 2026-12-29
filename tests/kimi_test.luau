@@ -36,7 +36,7 @@ local USAGES = {
 }
 local WINDOWS = {
 	{ kind = "session", used_pct = 0.5, reset_at = "2026-12-25T08:15:10Z" },
-	{ kind = "window", seconds = 2592000, used_pct = 7.5, reset_at = "2027-01-22T07:15:12Z" },
+	{ kind = "window", seconds = 31 * 86400, used_pct = 7.5, reset_at = "2027-01-22T07:15:12Z" },
 }
 
 -- Deps whose `kimi` is a local server that answers with `answer`. `session`
@@ -253,6 +253,34 @@ t.test("kimi: the month is labeled, dated, charted and never mixed with a week",
 	local readings = history.empty()
 	history.reconcile(readings, engine_mod.history_bindings(engine))
 	t.truthy(history.record(readings, payload, NOW))
-	t.eq(readings.tracks.kimi.duration, 2592000)
+	t.eq(readings.tracks.kimi.duration, 31 * 86400)
 	t.truthy(history.series(history.safe(readings), "kimi", payload.accounts[1].limits.windows[2], NOW))
+end)
+
+t.test("kimi: a month is charted from its first minute, however long it is", function()
+	for _, case in {
+		{ opened = "2026-12-10T12:00:00Z", reset = "2027-01-10T12:00:00Z", days = 31 },
+		{ opened = "2026-12-11T12:00:00Z", reset = "2027-01-10T12:00:00Z", days = 31 },
+		{ opened = "2027-04-15T00:00:00Z", reset = "2027-05-15T00:00:00Z", days = 30 },
+		{ opened = "2027-02-15T00:00:00Z", reset = "2027-03-15T00:00:00Z", days = 30 },
+		{ opened = "2027-01-30T00:00:00Z", reset = "2027-03-01T00:00:00Z", days = 30 },
+		{ opened = "2027-02-28T23:59:59Z", reset = "2027-03-31T23:59:59Z", days = 31 },
+		{ opened = "2028-02-29T12:00:00Z", reset = "2028-03-31T12:00:00Z", days = 31 },
+	} do
+		local now = util.parse_iso(case.opened) :: number + 55
+		local session = server(fake.json_body(quota({ monthTotal = { usedRatio = 0, resetAt = case.reset } })))
+		session.start().opts.stdout(BOOT)
+		local windows = session.results[1].data.windows
+		t.eq(windows[1].seconds, case.days * 86400, case.reset)
+		local readings = history.empty()
+		history.record(readings, {
+			accounts = {
+				{ id = "kimi", credits = {}, limits = { state = "ok", fetched_at = util.iso_utc(now), windows = windows } },
+			},
+		}, now)
+		t.truthy(history.series(readings, "kimi", windows[1], now), case.opened .. " to " .. case.reset)
+	end
+	local undated = server(fake.json_body(quota({ monthTotal = { usedRatio = 0 } })))
+	undated.start().opts.stdout(BOOT)
+	t.eq(undated.results[1].data.windows, { { kind = "window", seconds = 30 * 86400, used_pct = 0 } })
 end)
