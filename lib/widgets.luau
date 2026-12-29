@@ -234,7 +234,7 @@ function M.sync(engine: Source, deps: Deps)
 		if account.credits ~= nil and type(account.id) == "string" and wanted[account.id] == nil then
 			wanted[account.id] = {
 				name = "AI Limits: " .. format.account_name(account),
-				icon = if account.vendor == "claude" then "provider-anthropic" else "provider-openai",
+				icon = format.vendor_icon(account.vendor),
 			}
 		end
 	end

@@ -225,6 +225,16 @@ function util.trim(s: string): string
 	return (string.match(s, "^%s*(.-)%s*$")) :: string
 end
 
+-- A provider's name for a model or limit when it is safe to show: short and
+-- plain, never a path or an address.
+function util.display_label(raw: any): string?
+	if type(raw) ~= "string" or #raw > 64 then
+		return nil
+	end
+	local label = util.trim(raw)
+	return if string.match(label, "^[%w][%w ._+%-]*$") ~= nil then label else nil
+end
+
 -- At most `max_chars` UTF-8 characters; a cut string ends with "…".
 function util.truncate(s: string, max_chars: number): string
 	local length = utf8.len(s)

@@ -1,7 +1,7 @@
 # AI Limits for Tern
 
-See how much Claude Code or Codex usage you have left, when it resets, and
-whether you're on pace to run out. Open the panel in
+See how much Claude Code, Codex or Google Antigravity usage you have left,
+when it resets, and whether you're on pace to run out. Open the panel in
 [Tern](https://docs.stencil.so/tern) or keep a small gauge in your widget bar.
 
 ## Get started
@@ -21,6 +21,8 @@ API key to see subscription limits.
   The [optional status line](docs/setup.md#automatic-claude-code-updates) supplies updates as you work.
 - **Codex:** Sign in with ChatGPT in the Codex CLI. AI Limits reads your
   limits automatically.
+- **Google AI (Antigravity):** Install the Antigravity CLI and run `agy login`.
+  AI Limits reads the limits of [each model group](docs/setup.md#google-antigravity).
 
 Run **AI Limits: Add widgets to the widget bar** to keep an eye on your limits
 without opening the panel. Each gauge shows the lowest percentage left for

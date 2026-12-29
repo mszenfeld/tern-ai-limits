@@ -2,6 +2,7 @@
 -- The K4 status payload from current settings and the safe cache (port of
 -- ai_limits/payload.py). JSON null is an absent Lua field.
 
+local costs = require("./sources/costs")
 local due = require("./due")
 local freshness = require("./freshness")
 local types = require("./types")
@@ -108,7 +109,7 @@ local function limits(record: Row?): Row
 end
 
 local function credits(spec: AccountSpec, record: Row?): Row
-	local provider = if spec.vendor == "claude" then "anthropic" else "openai"
+	local provider = costs.PROVIDERS[spec.vendor]
 	local issue = spec.credits_issue
 	if issue ~= nil then
 		-- Spend settings that can't be used: their error, never a cached reading.
@@ -281,7 +282,8 @@ function payload.build(
 		})
 		is_due = is_due
 			or due.record_is_due("windows", spec.vendor, limits_record, intervals, now, "due")
-			or due.record_is_due("costs", spec.vendor, credits_record, intervals, now, "due")
+			or (costs.PROVIDERS[spec.vendor] ~= nil
+				and due.record_is_due("costs", spec.vendor, credits_record, intervals, now, "due"))
 	end
 
 	local balances: { Row } = {}

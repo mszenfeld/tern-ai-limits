@@ -50,6 +50,7 @@ export type F = {
 	window_label: (window: any) -> string,
 	state_text: (source: any, kind: string, vendor: any) -> StateText,
 	vendor_name: (vendor: any, short: boolean?) -> string,
+	vendor_icon: (vendor: any) -> string,
 	account_name: (account: any, short: boolean?) -> string,
 	source_description: (account: any, kind: string) -> string,
 	issue_hint: (issue: any) -> string,
@@ -244,6 +245,10 @@ M.text = {
 		codex_app_server_unsupported = "Update Codex to a version with the App Server rate limits method.",
 		codex_app_server_error = "Codex App Server could not read your limits. Check the account in Codex.",
 		codex_home_invalid = "Set codex_home or CODEX_HOME to an absolute path.",
+		antigravity_cli_missing = "Install the Antigravity CLI and make sure agy is on Tern’s PATH.",
+		antigravity_login = "Run agy login in a terminal, sign in with your Google AI subscription, then press Refresh.",
+		antigravity_usage_error = "The Antigravity CLI could not read your limits. Run agy usage in a terminal to see why. "
+			.. "It needs version 1.5.22 or later and a Google sign-in, not an API key.",
 		keychain_denied = "macOS Keychain access was denied. Press Refresh and choose Allow. Always Allow would let "
 			.. "any program that runs /usr/bin/security read this key without asking.",
 		api_key_login = "This is an API-key login. Sign in to Codex with a ChatGPT subscription to read limits.",
@@ -382,6 +387,7 @@ M.text = {
 		claude_limits = "Claude Code status line snapshot",
 		claude_usage = "Claude Code · /usage",
 		codex_limits = "Codex App Server · account/rateLimits/read",
+		antigravity_limits = "Antigravity CLI · agy usage",
 		anthropic_spend = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API"
 				.. M.key_source("Admin key", name, service)
@@ -552,6 +558,9 @@ local SIMPLE_HINTS: { [string]: string } = {
 	["codex-app-server-unsupported"] = T.hint.codex_app_server_unsupported,
 	["codex-app-server-error"] = T.hint.codex_app_server_error,
 	["codex-home-invalid"] = T.hint.codex_home_invalid,
+	["antigravity-cli-missing"] = T.hint.antigravity_cli_missing,
+	["antigravity-login"] = T.hint.antigravity_login,
+	["antigravity-usage-error"] = T.hint.antigravity_usage_error,
 	["api-key-login"] = T.hint.api_key_login,
 	["unsupported-login"] = T.hint.unsupported_login,
 	["openrouter-key-missing"] = T.hint.openrouter_key_missing,
@@ -618,10 +627,22 @@ function M.vendor_name(vendor: any, short: boolean?): string
 		return if short then "Claude" else "Anthropic"
 	elseif vendor == "codex" then
 		return if short then "Codex" else "OpenAI Codex"
+	elseif vendor == "antigravity" then
+		return if short then "Antigravity" else "Google Antigravity"
 	elseif vendor == "openrouter" then
 		return "OpenRouter"
 	end
 	return "Invalid account"
+end
+
+-- Tern's icon for a vendor; unknown vendors get the warning sign.
+function M.vendor_icon(vendor: any): string
+	return if vendor == "claude"
+		then "provider-anthropic"
+		elseif vendor == "codex" then "provider-openai"
+		elseif vendor == "antigravity" then "provider-google-antigravity"
+		elseif vendor == "openrouter" then "provider:openrouter"
+		else "warn"
 end
 
 -- "Anthropic · Main" (or "Claude · Main" with `short`).
@@ -650,7 +671,7 @@ function M.source_description(account: any, kind: string): string
 		if account.vendor == "claude" then
 			return if limits.reading_source == "claude-usage" then T.source.claude_usage else T.source.claude_limits
 		end
-		return T.source.codex_limits
+		return if account.vendor == "antigravity" then T.source.antigravity_limits else T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	if credits.reason == "invalid-config" or credits.reason == "key-conflict" then
@@ -853,6 +874,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		window_label = M.window_label,
 		state_text = M.state_text,
 		vendor_name = M.vendor_name,
+		vendor_icon = M.vendor_icon,
 		account_name = M.account_name,
 		source_description = M.source_description,
 		issue_hint = M.issue_hint,

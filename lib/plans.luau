@@ -37,6 +37,13 @@ local PLANS: { [string]: { [string]: string } } = {
 		sci = "Academic Researchers",
 		sci_plus = "Academic Researchers Plus",
 	},
+	-- agy usage doesn't report the plan; these label a `plan` override.
+	antigravity = {
+		free = "Free",
+		plus = "AI Plus",
+		pro = "AI Pro",
+		ultra = "AI Ultra",
+	},
 }
 
 local M = {}

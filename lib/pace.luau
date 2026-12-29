@@ -4,8 +4,8 @@
 
 local util = require("./util")
 
--- The vendors' windows: the 5-hour session and the week of Claude and
--- Codex; a Codex `window` carries its own `seconds`.
+-- The vendors' windows: the 5-hour session and the week; a Codex `window`
+-- carries its own `seconds`.
 local SESSION_S = 5 * 3600
 local WEEK_S = 7 * 86400
 

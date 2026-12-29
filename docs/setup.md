@@ -100,6 +100,29 @@ Use the same `CODEX_HOME` when you sign in to a custom profile and when you
 set its `codex_home` in AI Limits. If Tern can't find the Codex executable on
 its daemon or login `PATH`, set `codex_bin` to your executable's full path.
 
+## Google Antigravity
+
+Google AI plans report their coding limits through the
+[Antigravity CLI](https://antigravity.google/docs/cli/commands/usage). Gemini
+CLI no longer serves these plans. Install version 1.5.22 or later and sign in:
+
+```sh
+brew install --cask antigravity-cli
+agy login
+```
+
+AI Limits runs `agy usage` for you, which doesn't use up quota. Gemini models
+share one set of limits, and Claude and GPT models another. Each has a weekly
+window and, on paid plans, a five-hour one. A window you haven't used yet has
+no reset time, or one that moves with every reading. The chart follows the
+weekly Gemini window. Its line stays at the start, at 100%, until you use
+Gemini in Antigravity.
+
+These are Antigravity limits: chats in the Gemini app have their own. `agy`
+keeps one login, so add one Antigravity account at most. It doesn't report
+your plan; set `plan` if you want a label. A Gemini API key has no
+subscription limits to show.
+
 ## Choose which accounts to show
 
 Open **AI Limits: Edit settings** from the palette to edit `config.json`.
@@ -107,20 +130,23 @@ On macOS it lives under
 `~/Library/Application Support/Tern/plugin-data/ai-limits/`.
 
 With no `accounts` field, AI Limits looks for `CLAUDE_CONFIG_DIR` or
-`~/.claude` and `CODEX_HOME` or `~/.codex`. Existing profile directories
-appear as `Default`. Remove the field to restore discovery, or use
+`~/.claude`, `CODEX_HOME` or `~/.codex`, and `~/.gemini/antigravity-cli`.
+Existing profile directories appear as `Default`. Remove the field to restore
+discovery, or use
 `"accounts": []` to show no subscription accounts. `"accounts": {}` has the
 same effect because Tern decodes empty arrays and objects alike.
 
 To choose accounts yourself, list every login you want to see. This example
-tracks a regular Claude Code login, a separate work profile, and Codex:
+tracks a regular Claude Code login, a separate work profile, Codex, and Google
+Antigravity:
 
 ```json
 {
   "accounts": [
     { "id": "claude", "vendor": "claude", "label": "Personal" },
     { "id": "claude-work", "vendor": "claude", "label": "Work", "config_dir": "~/.claude-work" },
-    { "id": "codex", "vendor": "codex", "label": "Codex" }
+    { "id": "codex", "vendor": "codex", "label": "Codex" },
+    { "id": "google", "vendor": "antigravity", "label": "Google" }
   ]
 }
 ```
@@ -128,13 +154,13 @@ tracks a regular Claude Code login, a separate work profile, and Codex:
 | Field | What to set |
 | --- | --- |
 | `id` | A unique name of 1–32 characters. Start with a lowercase letter; use only lowercase letters, digits and `-`. It also identifies the widget. |
-| `vendor` | `claude` or `codex`. |
+| `vendor` | `claude`, `codex` or `antigravity`. |
 | `label` | The name shown in Tern. Defaults to `id`; use 1–40 characters after trimming. |
 | `config_dir` | Claude Code profile directory. Leave unset for a login you start with plain `claude`. |
 | `codex_home` | Codex profile directory. Defaults to `CODEX_HOME` or `~/.codex`. |
 | `codex_bin` | Optional path to the Codex executable. |
 | `plan` | Optional display label override. It doesn't change your limits. |
-| `credits` | Optional [API spend report](api-credits.md#show-api-spend). |
+| `credits` | Optional [API spend report](api-credits.md#show-api-spend) for Claude and Codex accounts. |
 
 Use an absolute path, `~`, or a path starting with `~/` for the profile
 directories. `codex_bin` accepts an absolute path or one starting with `~/`.
@@ -144,7 +170,8 @@ The CLIs supply the plan label. If Claude Code returns `Max` without a
 multiplier, the panel says Max. Check your subscription before setting an
 override: `max-5x` shows Max (5×) and `max-20x` shows Ultra (formerly Max
 20×). For Codex, `prolite`, `pro` and `promax` show Pro 100, Pro 200 and Pro
-500. A missing plan label doesn't prevent usage reads.
+500. For Antigravity, `free`, `plus`, `pro` and `ultra` show Free, AI Plus,
+AI Pro and AI Ultra. A missing plan label doesn't prevent usage reads.
 
 ## Change polling intervals
 

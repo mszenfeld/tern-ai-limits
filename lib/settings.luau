@@ -33,6 +33,15 @@ local RESERVED_KEYS = {
 	{ provider = "openrouter", name = openrouter.KEY_NAME },
 }
 
+-- The account fields only some vendors take. Google has no spend report and
+-- agy keeps one login per macOS user, so Antigravity takes none of them.
+local VENDOR_FIELDS: { [string]: { [string]: boolean } } = {
+	claude = { config_dir = true, credits = true },
+	codex = { codex_home = true, codex_bin = true, credits = true },
+	antigravity = {},
+}
+local OPTIONAL_FIELDS = { "codex_home", "config_dir", "codex_bin", "credits" }
+
 local ACCOUNT_FIELDS = {
 	id = true,
 	vendor = true,
@@ -128,6 +137,11 @@ local function default_accounts(
 			table.insert(entries, spec)
 		end
 	end
+	local antigravity = util.expand_home("~/.gemini/antigravity-cli", home)
+	if antigravity ~= nil and is_dir(antigravity) then
+		local spec: AccountSpec = { kind = "account", id = "antigravity", vendor = "antigravity", label = "Default" }
+		table.insert(entries, spec)
+	end
 	return entries
 end
 
@@ -187,20 +201,17 @@ local function configured_account(
 	if raw.plan ~= nil and plan == nil then
 		return nil, "plan"
 	end
-	local is_claude = vendor == "claude"
-	local path_field = if is_claude then "config_dir" else "codex_home"
-	local wrong_field = if is_claude then "codex_home" else "config_dir"
-	if raw[wrong_field] ~= nil then
-		return nil, wrong_field
+	for _, field in OPTIONAL_FIELDS do
+		if raw[field] ~= nil and not VENDOR_FIELDS[vendor][field] then
+			return nil, field
+		end
 	end
-	local raw_path = raw[path_field]
-	local path = util.expand_home(raw_path, home)
-	if raw_path ~= nil and path == nil then
-		return nil, path_field
-	end
-	local bin = util.expand_home(raw.codex_bin, home)
-	if raw.codex_bin ~= nil and (is_claude or bin == nil) then
-		return nil, "codex_bin"
+	local paths: { [string]: string? } = {}
+	for _, field in { "config_dir", "codex_home", "codex_bin" } do
+		paths[field] = util.expand_home(raw[field], home)
+		if raw[field] ~= nil and paths[field] == nil then
+			return nil, field
+		end
 	end
 	local credits, credits_field = parse_credits(raw.credits, vendor, keys)
 	return {
@@ -209,9 +220,9 @@ local function configured_account(
 		vendor = vendor,
 		label = label,
 		plan = plan,
-		config_dir = if is_claude then path else nil,
-		codex_home = if is_claude then nil else path,
-		codex_bin = bin,
+		config_dir = paths.config_dir,
+		codex_home = paths.codex_home,
+		codex_bin = paths.codex_bin,
 		credits = credits,
 		credits_issue = if credits_field ~= nil then { field = credits_field, reason = "invalid-config" } else nil,
 	},
@@ -235,7 +246,7 @@ local function parse_account(raw: any, index: number, seen: { [string]: boolean 
 		seen[identifier] = true
 	end
 	local raw_vendor = raw.vendor
-	local vendor: string? = if raw_vendor == "claude" or raw_vendor == "codex" then raw_vendor else nil
+	local vendor: string? = if type(raw_vendor) == "string" and VENDOR_FIELDS[raw_vendor] ~= nil then raw_vendor else nil
 	local raw_label = raw.label
 	if raw_label == nil then
 		raw_label = identifier
