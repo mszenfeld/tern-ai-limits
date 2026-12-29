@@ -44,6 +44,18 @@ local PLANS: { [string]: { [string]: string } } = {
 		pro = "AI Pro",
 		ultra = "AI Ultra",
 	},
+	-- Labels a `plan` override too: Kimi names the plan only together with
+	-- the account's email and phone, which AI Limits doesn't ask for.
+	kimi = {
+		plus = "Plus",
+		pro = "Pro",
+		max = "Max",
+		ultra = "Ultra",
+		andante = "Andante",
+		moderato = "Moderato",
+		allegretto = "Allegretto",
+		allegro = "Allegro",
+	},
 }
 
 local M = {}

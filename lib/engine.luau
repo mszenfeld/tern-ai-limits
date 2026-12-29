@@ -17,6 +17,7 @@ local claude = require("./sources/claude")
 local claude_usage = require("./sources/claude_usage")
 local codex = require("./sources/codex")
 local costs = require("./sources/costs")
+local kimi = require("./sources/kimi")
 local openrouter = require("./sources/openrouter")
 
 type Deps = types.Deps
@@ -110,6 +111,9 @@ local function binding(deps: Deps, job: Job, settings: Settings): string
 			end
 		elseif spec.vendor == "antigravity" then
 			table.insert(parts, "agy-usage-v1")
+		elseif spec.vendor == "kimi" then
+			table.insert(parts, "kimi-web-v1")
+			table.insert(parts, deps.getenv("KIMI_CODE_HOME") or "")
 		else
 			table.insert(parts, "app-server-v1")
 			table.insert(parts, codex.directory(deps, spec.codex_home) or "")
@@ -255,6 +259,8 @@ local function start_job(
 		claude.fetch(deps, spec, timeout_ms, done, alive, claude_options)
 	elseif spec.vendor == "antigravity" then
 		antigravity.fetch(deps, timeout_ms, done, alive)
+	elseif spec.vendor == "kimi" then
+		kimi.fetch(deps, timeout_ms, done, alive)
 	else
 		codex.fetch(deps, spec, timeout_ms, done, alive)
 	end

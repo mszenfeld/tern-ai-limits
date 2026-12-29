@@ -1,7 +1,8 @@
 --!strict
 -- Bounded JSON GET requests through /usr/bin/curl. The URL and headers go on
 -- stdin as a curl config, so credentials never appear in argv. There is no
--- `location` option: curl never follows redirects. HTTPS only, 1 MiB cap.
+-- `location` option: curl never follows redirects. HTTPS only, except to a
+-- port of 127.0.0.1, which no proxy may see. 1 MiB cap.
 
 local types = require("./types")
 local version = require("./version")
@@ -43,9 +44,10 @@ function http.curl_config(url: string, headers: { Header }, timeout_ms: number):
 	if has_control(url) then
 		return nil, "invalid-header"
 	end
+	local loopback = string.match(url, "^http://127%.0%.0%.1:%d+/") ~= nil
 	local lines = {
 		"url = " .. quote(url),
-		'proto = "=https"',
+		if loopback then 'proto = "=http"\nnoproxy = "*"' else 'proto = "=https"',
 		"silent",
 		"show-error",
 		"max-time = " .. quote(string.format("%.3f", math.max(0, timeout_ms) / 1000)),

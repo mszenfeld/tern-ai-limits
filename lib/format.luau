@@ -45,6 +45,7 @@ export type F = {
 	stamp: (t: number) -> string,
 	weekday: (t: number) -> string,
 	hour: (t: number) -> string,
+	date: (t: number) -> string,
 	approx: (seconds: number) -> string,
 	level: (pct: any) -> Level,
 	window_label: (window: any) -> string,
@@ -126,6 +127,7 @@ M.text = {
 	window = {
 		session = "5-hour session",
 		week = "Week",
+		month = "Month",
 		hours = function(n: number): string
 			return tostring(n) .. " h window"
 		end,
@@ -249,6 +251,12 @@ M.text = {
 		antigravity_login = "Run agy login in a terminal, sign in with your Google AI subscription, then press Refresh.",
 		antigravity_usage_error = "The Antigravity CLI could not read your limits. Run agy usage in a terminal to see why. "
 			.. "It needs version 1.5.22 or later and a Google sign-in, not an API key.",
+		kimi_cli_missing = "Install Kimi Code CLI and make sure kimi is on Tern’s PATH.",
+		kimi_login = "Run kimi login in a terminal, sign in with your Kimi subscription, then press Refresh.",
+		kimi_no_limits = "Kimi reports no limits for this login. Kimi Code needs a paid plan, Plus or higher. If you have "
+			.. "one, run kimi login and choose the account it belongs to.",
+		kimi_server_error = "Kimi Code CLI could not start its local server. Update it, then run kimi web --json in a "
+			.. "terminal to see why.",
 		keychain_denied = "macOS Keychain access was denied. Press Refresh and choose Allow. Always Allow would let "
 			.. "any program that runs /usr/bin/security read this key without asking.",
 		api_key_login = "This is an API-key login. Sign in to Codex with a ChatGPT subscription to read limits.",
@@ -388,6 +396,7 @@ M.text = {
 		claude_usage = "Claude Code · /usage",
 		codex_limits = "Codex App Server · account/rateLimits/read",
 		antigravity_limits = "Antigravity CLI · agy usage",
+		kimi_limits = "Kimi Code CLI · kimi web, /oauth/usage",
 		anthropic_spend = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API"
 				.. M.key_source("Admin key", name, service)
@@ -516,7 +525,7 @@ function M.level(pct: any): Level
 	return "good"
 end
 
--- "5-hour session", "Week · Fable", "2 h window".
+-- "5-hour session", "Week · Fable", "Month", "2 h window".
 function M.window_label(window: any): string
 	local label: string
 	if window.kind == "session" then
@@ -525,7 +534,10 @@ function M.window_label(window: any): string
 		label = T.window.week
 	else
 		local seconds = util.finite(window.seconds)
-		label = if seconds ~= nil then T.window.hours(math.round(seconds / 3600)) else "Window"
+		label = if seconds == nil
+			then "Window"
+			elseif seconds == 30 * DAY_SECONDS then T.window.month
+			else T.window.hours(math.round(seconds / 3600))
 	end
 	if type(window.model) == "string" and window.model ~= "" then
 		label ..= " · " .. window.model
@@ -561,6 +573,10 @@ local SIMPLE_HINTS: { [string]: string } = {
 	["antigravity-cli-missing"] = T.hint.antigravity_cli_missing,
 	["antigravity-login"] = T.hint.antigravity_login,
 	["antigravity-usage-error"] = T.hint.antigravity_usage_error,
+	["kimi-cli-missing"] = T.hint.kimi_cli_missing,
+	["kimi-login"] = T.hint.kimi_login,
+	["kimi-no-limits"] = T.hint.kimi_no_limits,
+	["kimi-server-error"] = T.hint.kimi_server_error,
 	["api-key-login"] = T.hint.api_key_login,
 	["unsupported-login"] = T.hint.unsupported_login,
 	["openrouter-key-missing"] = T.hint.openrouter_key_missing,
@@ -629,6 +645,8 @@ function M.vendor_name(vendor: any, short: boolean?): string
 		return if short then "Codex" else "OpenAI Codex"
 	elseif vendor == "antigravity" then
 		return if short then "Antigravity" else "Google Antigravity"
+	elseif vendor == "kimi" then
+		return if short then "Kimi" else "Kimi Code"
 	elseif vendor == "openrouter" then
 		return "OpenRouter"
 	end
@@ -641,6 +659,7 @@ function M.vendor_icon(vendor: any): string
 		then "provider-anthropic"
 		elseif vendor == "codex" then "provider-openai"
 		elseif vendor == "antigravity" then "provider-google-antigravity"
+		elseif vendor == "kimi" then "provider-kimi-code"
 		elseif vendor == "openrouter" then "provider:openrouter"
 		else "warn"
 end
@@ -671,7 +690,10 @@ function M.source_description(account: any, kind: string): string
 		if account.vendor == "claude" then
 			return if limits.reading_source == "claude-usage" then T.source.claude_usage else T.source.claude_limits
 		end
-		return if account.vendor == "antigravity" then T.source.antigravity_limits else T.source.codex_limits
+		return if account.vendor == "antigravity"
+			then T.source.antigravity_limits
+			elseif account.vendor == "kimi" then T.source.kimi_limits
+			else T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
 	if credits.reason == "invalid-config" or credits.reason == "key-conflict" then
@@ -742,7 +764,8 @@ local function parse(iso: any): number?
 end
 
 function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
-	-- "18:59" within a day of `now`, else "Tue 18:59", in local time.
+	-- "18:59" within a day of `now`, "Tue 18:59" while the weekday can only
+	-- mean one day, else "Jan 22 18:59", in local time.
 	local function reset(iso: any): string?
 		local t = parse(iso)
 		if t == nil then
@@ -753,7 +776,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		if math.abs(t - now) < 86400 then
 			return clock
 		end
-		return (WEEKDAYS[lt.wday] or "?") .. " " .. clock
+		if math.abs(t - now) < 6 * DAY_SECONDS then
+			return (WEEKDAYS[lt.wday] or "?") .. " " .. clock
+		end
+		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day) .. " " .. clock
 	end
 
 	-- Always show the local date, including for a reset later today.
@@ -837,7 +863,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		return if text ~= nil then T.resets(text) else nil
 	end
 
-	-- "Tue 18:59", "Tue" and "18:00" for a moment, in local time.
+	-- "Tue 18:59", "Tue", "18:00" and "Jan 22" for a moment, in local time.
 	local function stamp(t: number): string
 		local lt = localtime(t)
 		return (WEEKDAYS[lt.wday] or "?") .. " " .. string.format("%02d:%02d", lt.hour, lt.min)
@@ -847,6 +873,10 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 	end
 	local function hour(t: number): string
 		return string.format("%02d:00", localtime(t).hour)
+	end
+	local function date(t: number): string
+		local lt = localtime(t)
+		return (MONTHS[lt.month] or "?") .. " " .. tostring(lt.day)
 	end
 
 	return {
@@ -869,6 +899,7 @@ function M.new(now: number, localtime: (t: number) -> { [string]: any }): F
 		stamp = stamp,
 		weekday = weekday,
 		hour = hour,
+		date = date,
 		approx = M.approx,
 		level = M.level,
 		window_label = M.window_label,

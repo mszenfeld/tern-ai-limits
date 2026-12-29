@@ -48,15 +48,16 @@ AI Limits targets local Tern sessions on macOS. The existing Tern baseline is
 0.9.56 (81db04d). GitHub Actions runs `scripts/check.sh` on macOS 26 with
 Lune 0.11.1, luau-lsp 1.70.1 and public Tern SDK revision `62e3b485`, which
 matches that Tern build. These checks do not run Tern or any provider CLI.
-Minimum supported Claude Code and Codex CLI versions have not been established;
+Minimum supported Claude Code, Codex and Kimi Code CLI versions have not been established;
 Antigravity CLI needs 1.5.22, the first version with `agy usage`.
 
 Before releasing a build, update `plugin.toml` and `lib/version.luau` together
 and run the checks. On a Mac with a local Tern session, use the latest stable
-Tern, Claude Code, Codex and Antigravity CLI versions available when you run
-the smoke test. Record the macOS version and the output of `tern --version`,
-`claude --version`, `codex --version` and `agy --version`. Use subscription
-test profiles with optional API features turned off.
+Tern, Claude Code, Codex, Antigravity CLI and Kimi Code CLI versions available
+when you run the smoke test. Record the macOS version and the output of
+`tern --version`, `claude --version`, `codex --version`, `agy --version` and
+`kimi --version`. Use subscription test profiles with optional API features
+turned off.
 
 1. In the release checkout, run `tern plugin link .`, then
    `tern plugin reload ai-limits`. An installed copy with the same ID must be
@@ -76,7 +77,9 @@ test profiles with optional API features turned off.
    check, without waiting for the `windows` interval.
 4. Sign in to Codex with ChatGPT and confirm that the panel shows its reported
    subscription limits and reset times. Sign in with `agy login` and confirm
-   that an Antigravity account shows the numbers `agy usage` prints.
+   that an Antigravity account shows the numbers `agy usage` prints. Sign in
+   with `kimi login` and confirm that a Kimi account shows the numbers of
+   `/usage` in `kimi`, and that no `kimi web` process stays behind.
 5. Press `r` in the panel. Add the account widgets, hover a widget and use its
    **Refresh** button. Confirm that the selected account updates and that
    clicking the widget opens the panel.

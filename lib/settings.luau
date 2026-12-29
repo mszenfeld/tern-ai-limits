@@ -33,12 +33,13 @@ local RESERVED_KEYS = {
 	{ provider = "openrouter", name = openrouter.KEY_NAME },
 }
 
--- The account fields only some vendors take. Google has no spend report and
--- agy keeps one login per macOS user, so Antigravity takes none of them.
+-- The account fields only some vendors take. Google and Kimi have no spend
+-- report, and AI Limits reads the one login their CLIs use by default.
 local VENDOR_FIELDS: { [string]: { [string]: boolean } } = {
 	claude = { config_dir = true, credits = true },
 	codex = { codex_home = true, codex_bin = true, credits = true },
 	antigravity = {},
+	kimi = {},
 }
 local OPTIONAL_FIELDS = { "codex_home", "config_dir", "codex_bin", "credits" }
 
@@ -116,7 +117,11 @@ local function default_accounts(
 	is_dir: (string) -> boolean
 ): { Entry }
 	local entries: { Entry } = {}
-	for _, default in { { "claude", "CLAUDE_CONFIG_DIR", ".claude" }, { "codex", "CODEX_HOME", ".codex" } } do
+	for _, default in {
+		{ "claude", "CLAUDE_CONFIG_DIR", ".claude" },
+		{ "codex", "CODEX_HOME", ".codex" },
+		{ "kimi", "KIMI_CODE_HOME", ".kimi-code" },
+	} do
 		local vendor, env_name, directory = default[1], default[2], default[3]
 		local configured = getenv(env_name)
 		if configured == "" then

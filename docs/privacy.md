@@ -2,9 +2,9 @@
 
 [Back to AI Limits](../README.md)
 
-AI Limits doesn't read or modify Claude Code, Codex or Antigravity login files,
-tokens, or Keychain items. It asks those CLIs for subscription data and stores
-the fields it needs to display. AI Limits has no telemetry.
+AI Limits doesn't read or modify Claude Code, Codex, Antigravity or Kimi Code
+login files, tokens, or Keychain items. It asks those CLIs for subscription
+data and stores the fields it needs to display. AI Limits has no telemetry.
 
 ## Subscription usage
 
@@ -15,6 +15,7 @@ the fields it needs to display. AI Limits has no telemetry.
 | Claude Code `/usage` | Used when you press Refresh, or when opening the panel or polling in the background if the profile has no current reading. Background attempts are limited per profile. After checking the subscription login, AI Limits opens `/usage` in a private, empty directory under its plugin data folder. It accepts Claude Code's folder-trust prompt for that directory; Claude Code can remember the choice. The probe disables user hooks, MCP servers, Remote Control startup and prompt history. Claude Code handles authentication and the quota request. AI Limits sends no model prompt, parses terminal output in memory, and keeps only the shared windows, reset times, read time, and recognized plan. |
 | Codex | AI Limits starts `codex app-server --listen stdio://` with the selected `CODEX_HOME`. It calls `account/read` without asking for a token refresh, then `account/rateLimits/read` for a ChatGPT login. Codex handles authentication and its network requests. AI Limits does not keep account identifiers or emails from the replies, start a thread, or make model requests. |
 | Google Antigravity | AI Limits runs `agy usage --json`, which answers without a model request. Antigravity CLI handles authentication and its network requests. AI Limits keeps the model group names, percentages and reset times. If the command fails, `agy login --status` tells whether you're signed in; AI Limits uses only its exit code. Both commands run with `--log-file /dev/null`, so polling doesn't fill the CLI's log folder. |
+| Kimi Code | AI Limits starts `kimi web --port 0 --json`, asks it for `GET /api/v1/oauth/usage` and ends it, which takes a few seconds. The server listens on `127.0.0.1` only and accepts one random token, made for that run. The token can control Kimi Code on this machine, so AI Limits keeps it in memory, passes it to curl on stdin and bypasses any proxy. Kimi Code handles the subscription login and its network requests. No model is called. The run has scheduled tasks, automatic updates and Kimi's telemetry turned off. AI Limits keeps the percentages and reset times. It doesn't read the Extra Usage balance or the account's profile. |
 
 To stop polling a Claude profile, remove it from [the accounts list](setup.md#choose-which-accounts-to-show).
 To remove the status line helper or the plugin, see [Remove AI Limits](setup.md#remove-ai-limits).
@@ -39,7 +40,8 @@ stored API key.
 Requests run through `/usr/bin/curl -q --config -`. The URL and headers go to
 curl on stdin, so credentials don't appear in process arguments. `-q` skips
 the user's `.curlrc`. Requests allow HTTPS only, refuse keys that contain
-control characters, and never follow redirects. They have a time limit and
+control characters, and never follow redirects. The one exception to HTTPS is
+Kimi Code's server on `127.0.0.1`. Requests have a time limit and
 stop downloads at 1 MiB. The user agent uses the plugin version:
 `tern-ai-limits/<version>`. AI Limits uses curl instead of `tern.fetch`
 because `tern.fetch` follows redirects and would forward `x-api-key`.

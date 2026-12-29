@@ -349,6 +349,28 @@ t.test("view: a same-day reset stays dated even when there is no pace estimate",
 	t.eq(find_key(claude, "reset-details"), nil, "no forecasts: no disclosure")
 end)
 
+t.test("view: a month's trend is dated, not named by weekdays that repeat", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local limits = payload.accounts[5].limits
+	limits.windows = {
+		{ kind = "window", seconds = 2592000, used_pct = 40, remaining_pct = 60, reset_at = "2026-11-20T12:00:00Z" },
+	}
+	local h = history.empty()
+	t.truthy(history.record(h, payload, now))
+	local trend = find_key(find_key(render(payload, "overview", false, nil, h).main, "codex"), "trend")
+	t.eq(find_key(trend, "since").p.spans, { { t = "Month since Wed, Oct 21 · 12:00", s = "muted" } })
+	local dates = {}
+	for _, label in find_key(trend, "chart").p.labels do
+		if label ~= "" then
+			table.insert(dates, label)
+		end
+	end
+	t.eq(dates, { "Oct 26", "Nov 2", "Nov 9", "Nov 16" }, "a label where each week starts")
+	local first = find_key(trend, "days").c[1].c[1].p.title
+	t.eq(string.match(first, "^[^\n]+"), "Wed, Oct 21 · 12:00 · even pace 100%")
+end)
+
 t.test("view: the trend of each account's main window", function()
 	local payload = with_scoped_week()
 	local now = util.parse_iso(payload.generated_at) :: number
