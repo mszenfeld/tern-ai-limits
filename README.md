@@ -24,6 +24,8 @@ API key to see subscription limits.
   limits automatically.
 - **Google AI (Antigravity):** Install the Antigravity CLI and run `agy login`.
   AI Limits reads the limits of [each model group](docs/setup.md#google-antigravity).
+  If you use Google AI Ultra in omp, the card also shows that
+  [monthly allowance](docs/setup.md#google-ai-ultra-in-other-agents).
 - **Kimi Code:** Install Kimi Code CLI and run `kimi login`. AI Limits reads your
   [five-hour and monthly limits](docs/setup.md#kimi-code).
 
@@ -46,8 +48,9 @@ that account. Hover for reset times, or click to open the panel.
 
 ## Permissions & privacy
 
-AI Limits uses the provider CLIs for subscription limits. It doesn't read or
-change their login files or tokens, and it has no telemetry. The optional API
+AI Limits uses the provider CLIs for subscription limits, and omp for the
+Google AI Ultra allowance in other agents. It doesn't read or change their
+login files or tokens, and it has no telemetry. The optional API
 features read keys from your macOS Keychain. See
 [what the plugin reads, sends, and stores](docs/privacy.md).
 

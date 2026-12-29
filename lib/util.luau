@@ -113,6 +113,21 @@ function util.days_in_month(y: number, m: number): number
 	return MONTH_DAYS[m]
 end
 
+-- The length of a subscription month of which only its end, `reset`, is
+-- known. Some renew every 30 days, others on the same day of each month: the
+-- longer of the two, as a window taken to open later than it did has no
+-- place for its first readings, and so no chart.
+function util.month_seconds(reset: number?): number
+	local days = 30
+	if reset ~= nil then
+		local year, month, day = util.civil_from_days(reset // 86400)
+		local before = if month == 1 then 31 else util.days_in_month(year, month - 1)
+		-- A day the month before lacks, such as Feb 31, stands for its last.
+		days = math.max(days, before, day)
+	end
+	return days * 86400
+end
+
 -- Python datetime's range: 0001-01-01 up to the end of 9999-12-31.
 local MIN_TIME = -62135596800
 local MAX_TIME = 253402300800

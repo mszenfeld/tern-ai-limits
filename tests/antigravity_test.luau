@@ -5,6 +5,7 @@ local t = require("./support/t")
 local fake = require("./support/fake")
 local json = require("./support/json")
 local antigravity = require("../lib/sources/antigravity")
+local google_allowance = require("../lib/sources/google_allowance")
 local engine_mod = require("../lib/engine")
 local format = require("../lib/format")
 local history = require("../lib/history")
@@ -59,10 +60,14 @@ local function ok(value: any): any
 	return { status = 0, stdout = json.encode(value, false) }
 end
 
--- One read with scripted answers for the usage and login commands.
+local NO_OMP = { status = 127 }
+
+-- One read with scripted answers for the usage and login commands, on a
+-- machine without omp.
 local function read(usage: any, login: any?, alive: (() -> boolean)?): (any, any)
 	local deps = fake.deps({ now = NOW })
 	fake.on_run(deps, antigravity.USAGE, usage)
+	fake.on_run(deps, google_allowance.HISTORY, NO_OMP)
 	if login ~= nil then
 		fake.on_run(deps, antigravity.LOGIN_STATUS, login)
 	end
@@ -79,7 +84,8 @@ end
 t.test("antigravity: each model group keeps its own session and week", function()
 	local outcome, deps = read(ok(envelope(groups())))
 	t.eq(outcome, { state = "ok", data = { windows = WINDOWS } })
-	t.eq(#deps.calls.run, 1, "a reading needs no login check")
+	t.eq(#deps.calls.run, 2, "a reading needs no login check")
+	t.eq(deps.calls.run[2].argv, google_allowance.HISTORY)
 	t.eq(deps.calls.run[1].argv, { "agy", "--log-file", "/dev/null", "usage", "--json" })
 	t.eq(deps.calls.run[1].timeout_ms, TIMEOUT)
 end)
@@ -210,8 +216,157 @@ local function setup(fold_models: boolean?): (any, any)
 		openrouter = false,
 	})
 	fake.on_run(deps, antigravity.USAGE, ok(envelope(groups())))
+	fake.on_run(deps, google_allowance.HISTORY, NO_OMP)
 	return deps, engine_mod.Engine.new(deps, fake.store(deps))
 end
+
+local RESET = util.parse_iso("2027-01-01T08:00:00Z") :: number
+
+-- A reading omp recorded `ago` seconds before NOW, as `--redact` prints it.
+local function recorded(ago: number, used: number?, fields: any?): any
+	local entry: any = {
+		recordedAt = (NOW - ago) * 1000 + 714, provider = "google-ai-ultra", accountKey = "oa*", email = "us*",
+		accountId = "10*", limitId = "monthly", label = "Monthly allowance", windowLabel = "Monthly",
+		usedFraction = used, status = "ok", resetsAt = RESET * 1000,
+	}
+	for key, value in fields or {} do
+		entry[key] = value
+	end
+	return entry
+end
+
+local function readings(...: any): any
+	return ok({ generatedAt = NOW * 1000, sinceMs = (NOW - 7 * 86400) * 1000, entries = { ... } })
+end
+
+local ALLOWANCE = {
+	kind = "window", model = "Third-party agents", seconds = 31 * 86400, used_pct = 29.1,
+	reset_at = "2027-01-01T08:00:00Z", read_at = "2026-12-24T08:48:00Z",
+}
+
+-- The allowance from one answer of `omp usage --history`.
+local function allowance(answer: any): any
+	local deps = fake.deps({ now = NOW })
+	fake.on_run(deps, google_allowance.HISTORY, answer)
+	local results = {}
+	google_allowance.fetch(deps, TIMEOUT, false, function(window)
+		table.insert(results, window or "none")
+	end)
+	fake.check(deps)
+	t.eq(#results, 1, "one result")
+	return results[1]
+end
+
+t.test("google allowance: the newest reading omp recorded, dated and without the account", function()
+	t.eq(allowance(readings(recorded(7200, 0.242), recorded(720, 0.29100000000000004))), ALLOWANCE)
+	t.eq(allowance(readings(recorded(720, 1.2))).used_pct, 100)
+	t.eq(allowance(readings(recorded(720, 0.1), recorded(60, 0.9, { limitId = "daily" }))).used_pct, 10, "another limit")
+	local undated = recorded(720, 0)
+	undated.resetsAt = nil
+	t.eq(allowance(readings(undated)), {
+		kind = "window", model = "Third-party agents", seconds = 30 * 86400, used_pct = 0, read_at = "2026-12-24T08:48:00Z",
+	})
+end)
+
+t.test("google allowance: no login, a renewed month or an unknown answer give no row", function()
+	for index, answer in {
+		NO_OMP,
+		{ status = 1 },
+		{ timed_out = true, status = -1 },
+		{ status = 0, stdout = "" },
+		{ status = 0, stdout = string.rep(" ", 256 * 1024 + 1) },
+		ok({ reports = {} }),
+		readings(),
+		readings("entry"),
+		readings(recorded(720, nil)),
+		readings(recorded(720, 0.2, { recordedAt = "today" })),
+		readings(recorded(720, 0.2, { recordedAt = 1e300 })),
+		readings(recorded(720, 0.2, { provider = "google" })),
+		readings(recorded(720, 0.8, { resetsAt = NOW * 1000 })),
+	} do
+		t.eq(allowance(answer), "none", "case " .. index)
+	end
+end)
+
+t.test("google allowance: only a refresh the user asks for makes omp ask Google", function()
+	local deps, engine = setup()
+	fake.on_run(deps, google_allowance.HISTORY, readings(recorded(720, 0.29100000000000004)))
+	local function asked(): number
+		local count = 0
+		for _, call in deps.calls.run do
+			if fake.key(call.argv) == fake.key(google_allowance.READ) then
+				count += 1
+			end
+		end
+		return count
+	end
+	engine:refresh("due")
+	fake.set_now(deps, NOW + 300)
+	engine:refresh("due")
+	fake.check(deps)
+	t.eq(asked(), 0, "polling reads omp's own records")
+
+	-- Without an answer in time the last reading stays.
+	fake.on_run(deps, google_allowance.READ, { timed_out = true, status = -1 })
+	fake.set_now(deps, NOW + 600)
+	engine:refresh("usage", "google")
+	t.eq(asked(), 1)
+	t.eq(deps.calls.run[#deps.calls.run].argv, google_allowance.HISTORY, "then reads what omp recorded")
+	t.eq(engine.payload.accounts[1].limits.windows[5].used_pct, 29.1)
+	fake.on_run(deps, google_allowance.READ, { status = 0 })
+	fake.on_run(deps, google_allowance.HISTORY, readings(recorded(-900, 0.35)))
+	fake.set_now(deps, NOW + 900)
+	engine:refresh("usage", "google")
+	t.eq(engine.payload.accounts[1].limits.windows[5].used_pct, 35)
+	fake.check(deps)
+end)
+
+t.test("google allowance: a slow omp leaves the Antigravity reading alone", function()
+	local deps = fake.deps({ now = NOW })
+	fake.on_run(deps, antigravity.USAGE, ok(envelope(groups())))
+	fake.on_run(deps, google_allowance.READ, fake.HANG)
+	local results = {}
+	antigravity.fetch(deps, TIMEOUT, function(outcome)
+		table.insert(results, outcome)
+	end, nil, true)
+	t.eq(deps.calls.run[2].timeout_ms, TIMEOUT // 2, "time is left to read the records")
+	fake.advance(deps, TIMEOUT)
+	fake.release(deps, 1, { status = -1, timed_out = true })
+	t.eq(results, { { state = "ok", data = { windows = WINDOWS } } })
+	fake.check(deps)
+end)
+
+t.test("google allowance: a row of its own on the card, in the widget and in Details", function()
+	local deps, engine = setup()
+	fake.on_run(deps, google_allowance.HISTORY, readings(recorded(720, 0.29100000000000004)))
+	engine:refresh("due")
+	local payload = engine.payload
+	local window = table.clone(ALLOWANCE) :: any
+	window.remaining_pct = 70.9
+	t.eq(payload.accounts[1].limits.windows[5], window)
+	t.eq(engine.cache.sources["google:limits"].windows[5], ALLOWANCE)
+
+	local f = format.new(NOW, deps.localtime)
+	t.eq(f.window_label(window), "Month · Third-party agents")
+	t.eq(
+		f.source_description(payload.accounts[1], "limits"),
+		"Antigravity CLI · agy usage; third-party agents: omp usage"
+	)
+	t.eq((widgets.view(payload, "google", f) :: any).card[5], {
+		label = "Month · Third-party agents", text = "71% left · resets Jan 1 08:00",
+	})
+	t.eq((widgets.view(payload, "google", f) :: any).text, "Main 45%", "Gemini's week is tighter")
+
+	fake.on_run(deps, google_allowance.HISTORY, readings(recorded(0, 0.8)))
+	fake.set_now(deps, NOW + 300)
+	engine:refresh("due")
+	t.eq(engine.payload.summary.tightest.model, "Third-party agents")
+
+	local chart = history.empty()
+	history.reconcile(chart, engine_mod.history_bindings(engine))
+	t.truthy(history.record(chart, engine.payload, NOW + 300))
+	t.eq(chart.tracks.google.model, "Gemini", "the chart still follows the Gemini week")
+end)
 
 t.test("antigravity: an account shows its limits and no API spend", function()
 	local deps, engine = setup()

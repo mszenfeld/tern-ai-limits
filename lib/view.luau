@@ -960,7 +960,8 @@ function M.new(ui: UI): View
 			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
 		end
 		-- Antigravity meters two groups of models. Its card shows the first,
-		-- Gemini, and folds the rest unless the settings show them all.
+		-- Gemini, and folds the rest unless the settings show them all. The
+		-- month is no group but the allowance for other agents: it always shows.
 		local folds: { Fold } = {}
 		local shown_model = if account.vendor == "antigravity" and account.fold_models ~= false and windows[1] ~= nil
 			then windows[1].model
@@ -983,7 +984,7 @@ function M.new(ui: UI): View
 			local name = format.window_label(window)
 			local p = if current then pace.window(window, f.now) else nil
 			local into, short = body, name
-			if shown_model ~= nil and type(window.model) == "string" and window.model ~= shown_model then
+			if shown_model ~= nil and window.kind ~= "window" and type(window.model) == "string" and window.model ~= shown_model then
 				local fold = folds[#folds]
 				if fold == nil or fold.model ~= window.model then
 					fold = { model = window.model, gauges = {}, warns = false }
@@ -1007,6 +1008,10 @@ function M.new(ui: UI): View
 					pace_mark(if p ~= nil then p.elapsed else nil)
 				)
 			)
+			local read = if current then f.since(window.read_at) else nil
+			if read ~= nil then
+				table.insert(into, note("allowance-read", T.limits.allowance_read(read)))
+			end
 			if p ~= nil and p.at_reset ~= nil then
 				local items: { { Spans } } = forecasts or {}
 				items[#items + 1] = { name, T.pace.at_reset(math.round((1 - p.at_reset) * 100)) }

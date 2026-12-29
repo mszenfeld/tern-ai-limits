@@ -246,7 +246,8 @@ local function start_job(
 	openrouter_key: types.KeyRef?,
 	done: (SourceResult) -> (),
 	alive: () -> boolean,
-	claude_options: claude.Options?
+	claude_options: claude.Options?,
+	asked: boolean -- by the user, not a poll
 )
 	local spec = job.spec
 	if job.kind == "balance" then
@@ -258,7 +259,7 @@ local function start_job(
 	elseif spec.vendor == "claude" then
 		claude.fetch(deps, spec, timeout_ms, done, alive, claude_options)
 	elseif spec.vendor == "antigravity" then
-		antigravity.fetch(deps, timeout_ms, done, alive)
+		antigravity.fetch(deps, timeout_ms, done, alive, asked)
 	elseif spec.vendor == "kimi" then
 		kimi.fetch(deps, timeout_ms, done, alive)
 	else
@@ -629,7 +630,9 @@ local function refresh(self: Engine, mode: RefreshMode, account_id: string?)
 				on_usage = on_usage,
 				snapshot = if new_snapshots ~= nil then new_snapshots[job.key] else nil,
 			} else nil
-			if not pcall(start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive, claude_options) then
+			if not pcall(
+				start_job, job_deps, job, timeout_ms, now, auto_openrouter, openrouter_key, done, alive, claude_options, mode ~= "due"
+			) then
 				done(result.make("error", "bad-response"))
 			end
 		end

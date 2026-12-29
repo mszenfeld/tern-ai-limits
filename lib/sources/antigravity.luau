@@ -2,6 +2,7 @@
 -- Google AI subscription quota from the Antigravity CLI's own `agy usage`,
 -- which answers without a model call. agy handles the login and the request.
 
+local google_allowance = require("./google_allowance")
 local result = require("../result")
 local types = require("../types")
 local util = require("../util")
@@ -76,7 +77,15 @@ local function parse(payload: any): { Window }?
 	return windows
 end
 
-function antigravity.fetch(deps: Deps, timeout_ms: number, done: (SourceResult) -> (), alive: (() -> boolean)?)
+-- `read_allowance` asks for a new reading of the allowance for other agents,
+-- not only the last one. Without that allowance the limits stand alone.
+function antigravity.fetch(
+	deps: Deps,
+	timeout_ms: number,
+	done: (SourceResult) -> (),
+	alive: (() -> boolean)?,
+	read_allowance: boolean?
+)
 	local started = deps.monotonic_ms()
 	-- What is left of the time budget, or nil once the read should stop.
 	local function remaining(): number?
@@ -101,8 +110,23 @@ function antigravity.fetch(deps: Deps, timeout_ms: number, done: (SourceResult) 
 			if #usage.stdout <= MAX_OUTPUT_BYTES then
 				decoded, payload = deps.decode_json(usage.stdout)
 			end
-			local windows = if decoded then parse(payload) else nil
-			done(if windows ~= nil then result.make("ok", nil, nil, { windows = windows }) else result.make("error", "bad-response"))
+			local windows: { any }? = if decoded then parse(payload) else nil
+			if windows == nil then
+				done(result.make("error", "bad-response"))
+				return
+			end
+			local outcome = result.make("ok", nil, nil, { windows = windows })
+			local left = remaining()
+			if left == nil then
+				done(outcome)
+				return
+			end
+			google_allowance.fetch(deps, left, read_allowance == true, function(window)
+				if window ~= nil then
+					table.insert(windows, window)
+				end
+				done(outcome)
+			end)
 			return
 		end
 		-- agy exits the same way signed out as after any other failure.

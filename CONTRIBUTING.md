@@ -77,7 +77,9 @@ turned off.
    check, without waiting for the `windows` interval.
 4. Sign in to Codex with ChatGPT and confirm that the panel shows its reported
    subscription limits and reset times. Sign in with `agy login` and confirm
-   that an Antigravity account shows the numbers `agy usage` prints. Sign in
+   that an Antigravity account shows the numbers `agy usage` prints. With
+   Google AI Ultra in omp, press Refresh and compare the third-party agents
+   row with `omp usage --provider google-ai-ultra`. Sign in
    with `kimi login` and confirm that a Kimi account shows the numbers of
    `/usage` in `kimi`, and that no `kimi web` process stays behind.
 5. Press `r` in the panel. Add the account widgets, hover a widget and use its

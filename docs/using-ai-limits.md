@@ -101,6 +101,10 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
 - **Antigravity doesn't show limits.** Run `agy usage` in a terminal. If it asks
   you to sign in, run `agy login`. See
   [Antigravity setup](setup.md#google-antigravity).
+- **Third-party agents are missing from the Google card.** Run
+  `omp usage --provider google-ai-ultra` in a terminal. If it shows the
+  monthly allowance, press **Refresh**. See
+  [Google AI Ultra in other agents](setup.md#google-ai-ultra-in-other-agents).
 - **Kimi doesn't show limits.** Run `kimi login` if **Details** says you're not
   logged in. If the local server doesn't start, update Kimi Code CLI. See
   [Kimi Code setup](setup.md#kimi-code).

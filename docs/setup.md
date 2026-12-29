@@ -129,6 +129,29 @@ keeps one login, so add one Antigravity account at most. It doesn't report
 your plan; set `plan` if you want a label. A Gemini API key has no
 subscription limits to show.
 
+### Google AI Ultra in other agents
+
+Until January 9, 2027, Google AI Ultra includes a separate
+[monthly allowance](https://aistudio.google.com/docs/google-ai-plan-in-other-apps)
+for third-party coding agents. If you use it in [omp](https://omp.sh), the
+Google Antigravity card also shows **Month · Third-party agents**. There is
+nothing to set up beyond signing in to Google AI Ultra in omp. It has been
+tested with omp 19.8.16.
+
+All the agents you connect share this allowance, and it doesn't affect the
+Antigravity limits. The widget and the **Tightest limit** count it too.
+
+omp asks Google for the allowance when you use the plan in omp, and AI Limits
+shows the last reading omp recorded. The card says how old it is. After using
+the plan in another agent or omp profile, press **Refresh** for a new reading.
+The row goes away when the month ends or omp has no reading from the last
+seven days, and comes back with the next one.
+
+omp and `agy` have separate logins. Use the same Google account in both, or
+the card mixes two accounts. If omp has several Google AI Ultra logins, the
+row shows the one it read last. Google reports when the month ends but not
+when it began, so the even pace can be off by a few days.
+
 ## Kimi Code
 
 Kimi Code comes with a Kimi membership from Plus up, and with the older plans

@@ -395,6 +395,22 @@ t.test("view: an Antigravity card folds every model group but the first", functi
 	t.eq(find_key(find_key(flat, "w4"), "label").p.spans, { { t = "Week · Claude and GPT" } })
 
 	account.fold_models = nil
+	account.limits.windows = windows(100, 96)
+	table.insert(account.limits.windows, {
+		kind = "window", model = "Third-party agents", seconds = 31 * 86400, used_pct = 29.1, remaining_pct = 70.9,
+		reset_at = week, read_at = util.iso_utc(now - 720),
+	})
+	local allowed = card()
+	t.eq(keys(find_key(allowed, "models-1")), { "w3", "w4" }, "the allowance is no model group")
+	t.truthy(table.find(keys(allowed), "w5"), "it stays in view")
+	t.eq(find_key(find_key(allowed, "w5"), "label").p.spans, { { t = "Month · Third-party agents" } })
+	t.truthy(contains(find_key(allowed, "w5"), "71% left"))
+	t.truthy(contains(find_key(allowed, "allowance-read"), "omp read this allowance 12 min ago"))
+	account.limits.state = "timeout"
+	t.eq(find_key(card(), "allowance-read"), nil, "a last reading already says it is old")
+	account.limits.state = "ok"
+
+	account.fold_models = nil
 	account.limits.windows = { account.limits.windows[4] }
 	t.eq(find_key(card(), "models-1"), nil, "the only group is never folded")
 	account.vendor = "codex"

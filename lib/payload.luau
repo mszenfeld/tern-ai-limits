@@ -90,6 +90,8 @@ local function limits(record: Row?): Row
 				used_pct = util.round(used, 1),
 				remaining_pct = util.round(100 - used, 1),
 				reset_at = timestamp(window.reset_at),
+				-- Only for a reading that can be older than the record's.
+				read_at = timestamp(window.read_at),
 			})
 		end
 	end

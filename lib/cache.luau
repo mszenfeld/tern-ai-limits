@@ -34,7 +34,7 @@ cache.CREDIT_FIELDS = set({
 	"daily_usd",
 })
 cache.BALANCE_FIELDS = set({ "key_name", "key_service", "balance_usd" })
-cache.WINDOW_FIELDS = set({ "kind", "model", "seconds", "used_pct", "reset_at" })
+cache.WINDOW_FIELDS = set({ "kind", "model", "seconds", "used_pct", "reset_at", "read_at" })
 cache.CODEX_CREDIT_FIELDS = set({ "balance", "unlimited" })
 
 -- The data fields a source key may carry, or nil for an unknown key.

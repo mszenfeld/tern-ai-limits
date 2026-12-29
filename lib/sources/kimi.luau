@@ -21,7 +21,6 @@ kimi.ENV = { KIMI_DISABLE_CRON = "1", KIMI_CODE_NO_AUTO_UPDATE = "1", KIMI_DISAB
 kimi.PATH = "/api/v1/oauth/usage"
 
 local MAX_BOOT_BYTES = 16 * 1024
-local DAY_S = 86400
 
 -- The server's address and token from the line it prints once ready.
 local function parse_boot(deps: Deps, line: string): (string?, string?)
@@ -45,21 +44,6 @@ local LIMITS: { { key: string, kind: string } } = {
 	{ key = "monthTotal", kind = "window" },
 }
 
--- The length of the month that ends at `reset`, all Kimi says of it. Some
--- subscriptions renew every 30 days, others on the same day of each month:
--- the longer of the two, as a window taken to open later than it did has no
--- place for its first readings, and so no chart.
-local function month_seconds(reset: number?): number
-	local days = 30
-	if reset ~= nil then
-		local year, month, day = util.civil_from_days(reset // DAY_S)
-		local before = if month == 1 then 31 else util.days_in_month(year, month - 1)
-		-- A day the month before lacks, such as Feb 31, stands for its last.
-		days = math.max(days, before, day)
-	end
-	return days * DAY_S
-end
-
 local function parse_windows(usages: any): { Window }?
 	if not util.is_object(usages) then
 		return nil
@@ -77,7 +61,7 @@ local function parse_windows(usages: any): { Window }?
 		end
 		table.insert(windows, {
 			kind = limit.kind,
-			seconds = if limit.kind == "window" then month_seconds(reset) else nil,
+			seconds = if limit.kind == "window" then util.month_seconds(reset) else nil,
 			used_pct = util.round(math.clamp(used, 0, 1) * 100, 1),
 			reset_at = if reset ~= nil then util.iso_utc(reset) else nil,
 		})

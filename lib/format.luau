@@ -174,6 +174,9 @@ M.text = {
 		awaiting_reading = "Waiting for a fresh usage reading",
 		reading = "Reading usage limits…",
 		some_elapsed = "Some usage windows have reset since the last reading.",
+		allowance_read = function(ago: string): string
+			return "omp read this allowance " .. ago .. " ago"
+		end,
 	},
 	details = {
 		subtitle = "Where each number comes from",
@@ -396,6 +399,7 @@ M.text = {
 		claude_usage = "Claude Code · /usage",
 		codex_limits = "Codex App Server · account/rateLimits/read",
 		antigravity_limits = "Antigravity CLI · agy usage",
+		antigravity_and_allowance = "Antigravity CLI · agy usage; third-party agents: omp usage",
 		kimi_limits = "Kimi Code CLI · kimi web, /oauth/usage",
 		anthropic_spend = function(name: any, service: any): string
 			return "Anthropic Usage and Cost Analytics API"
@@ -689,10 +693,16 @@ function M.source_description(account: any, kind: string): string
 	if kind == "limits" then
 		if account.vendor == "claude" then
 			return if limits.reading_source == "claude-usage" then T.source.claude_usage else T.source.claude_limits
+		elseif account.vendor == "antigravity" then
+			for _, window in limits.windows or {} do
+				if window.read_at ~= nil then
+					return T.source.antigravity_and_allowance
+				end
+			end
+			return T.source.antigravity_limits
 		end
-		return if account.vendor == "antigravity"
-			then T.source.antigravity_limits
-			elseif account.vendor == "kimi" then T.source.kimi_limits
+		return if account.vendor == "kimi"
+			then T.source.kimi_limits
 			else T.source.codex_limits
 	end
 	local credits = if type(account.credits) == "table" then account.credits else {}
