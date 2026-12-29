@@ -55,7 +55,7 @@ local ACCOUNT_FIELDS = {
 }
 -- Older configs may still contain grant_usd. It no longer affects spend.
 local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
-local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true, keys = true }
+local TOP_LEVEL_FIELDS = { accounts = true, openrouter = true, intervals = true, keys = true, columns = true }
 local KEY_FIELDS = { service = true, account = true }
 local INTERVAL_NAMES = { "windows", "costs", "balance" }
 
@@ -437,6 +437,13 @@ function settings.parse(
 		table.insert(issues, { field = "openrouter", reason = "key-conflict" })
 	end
 
+	-- panel.css has a grid and a panel width for each of these.
+	local columns = raw.columns
+	if columns ~= nil and columns ~= 2 and columns ~= 3 and columns ~= 4 then
+		columns = nil
+		table.insert(issues, { field = "columns", reason = "invalid-value" })
+	end
+
 	local intervals, interval_issues = parse_intervals(raw.intervals)
 	for _, issue in interval_issues do
 		table.insert(issues, issue)
@@ -451,7 +458,7 @@ function settings.parse(
 		end
 	end
 
-	return { entries = entries, openrouter = balance, intervals = intervals, issues = issues, keys = keys }
+	return { entries = entries, openrouter = balance, intervals = intervals, columns = columns, issues = issues, keys = keys }
 end
 
 return settings

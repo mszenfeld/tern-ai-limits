@@ -200,6 +200,21 @@ override: `max-5x` shows Max (5×) and `max-20x` shows Ultra (formerly Max
 AI Pro and AI Ultra. For Kimi, use the plan's name in lowercase, such as `pro`
 or `allegretto`. A missing plan label doesn't prevent usage reads.
 
+## Show more cards in a row
+
+Overview puts two cards side by side. With more accounts, set `columns` to `3`
+or `4`:
+
+```json
+{
+  "columns": 3
+}
+```
+
+The panel gets wider to match, up to the width of Tern's window. When that
+isn't enough, fewer cards share a row. The change shows within a minute, or
+when you press `r` in the panel.
+
 ## Change polling intervals
 
 `intervals` sets the minimum time between automatic attempts. Set individual

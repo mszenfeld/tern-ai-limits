@@ -43,6 +43,7 @@ export type RenderOpts = {
 	refreshing: boolean,
 	refreshing_limits: { [string]: boolean }?,
 	pane_cols: number?,
+	columns: number?, -- the most cards side by side, from the settings
 	openrouter: boolean?,
 	history: history.History?,
 	intervals: types.Intervals?,
@@ -74,12 +75,14 @@ local DETAILS_LEGEND: { { string } } =
 	{ { "tab", "views" }, { "up", "" }, { "down", "select" }, { "r", "refresh" }, { "esc", "close" } }
 
 -- Roles panel.css styles: the centered page, the stats strip, the card grid,
--- the Details split, and the timing facts, charts and balance readout.
+-- the Details split, and the timing facts, charts and balance readout. The
+-- page's role ends in the column setting, which sets the panel's width; the
+-- grid's in the columns that fit, after "-tall" with more than a row of cards.
 local PAGE_ROLE = "ai-limits.page"
 local STATS_ROLE = "ai-limits.stats"
 local CARDS_ROLE = "ai-limits.cards"
-local WIDE_CARDS_ROLE = CARDS_ROLE .. "-wide"
-local MIN_WIDE_COLS = 88
+local DEFAULT_COLUMNS = 2
+local MIN_CARD_COLS = 44
 local PREVIEW_ROLE = "ai-limits.preview"
 local DETAILS_ROLE = "ai-limits.details"
 local GAUGE_ROLE = "ai-limits.gauge"
@@ -311,20 +314,34 @@ function M.card_node_id(key: string): string
 	return VIEW_ID .. "." .. key
 end
 
--- The renderer and keyboard navigation select the same layout from pane size.
-local function card_columns(pane_cols: number?): number
-	return if pane_cols ~= nil and pane_cols >= MIN_WIDE_COLS then 2 else 1
+-- The renderer and keyboard navigation select the same layout: as many of
+-- the wanted `columns` as the pane has room for.
+local function card_columns(pane_cols: number?, columns: number?): number
+	return math.clamp((pane_cols or 0) // MIN_CARD_COLS, 1, columns or DEFAULT_COLUMNS)
+end
+
+-- Whether the cards need the taller popup: more than one row of them, or
+-- more than two in the single column of a narrow pane.
+local function is_tall(cards: { Card }, opts: RenderOpts): boolean
+	return #cards > math.max(2, card_columns(opts.pane_cols, opts.columns))
 end
 
 -- No direction resolves the current card. A preview has no grid width, so
 -- all arrows move in reading order there.
-function M.card_target(payload: Payload, openrouter: boolean?, wanted: string?, direction: string?, pane_cols: number?): string?
+function M.card_target(
+	payload: Payload,
+	openrouter: boolean?,
+	wanted: string?,
+	direction: string?,
+	pane_cols: number?,
+	max_columns: number?
+): string?
 	local cards = cards_of(list(payload.accounts), balances_of(payload, openrouter))
 	if #cards == 0 then
 		return nil
 	end
 	local index = card_index(cards, wanted)
-	local columns = card_columns(pane_cols)
+	local columns = card_columns(pane_cols, max_columns)
 	local column = (index - 1) % columns
 	local target = index
 	if direction == "up" then
@@ -1078,7 +1095,11 @@ function M.new(ui: UI): View
 			local node = render_card(card, f, opts, show_reset_details, false)
 			nodes[i] = if i == selected then with(node, { selected = true }) else node
 		end
-		local role = if #cards > 1 and card_columns(opts.pane_cols) == 2 then WIDE_CARDS_ROLE else CARDS_ROLE
+		local role = if is_tall(cards, opts) then CARDS_ROLE .. "-tall" else CARDS_ROLE
+		local columns = math.min(#cards, card_columns(opts.pane_cols, opts.columns))
+		if columns > 1 then
+			role ..= "-" .. tostring(columns)
+		end
 		return ui.node("col", { key = "view", role = role }, nodes)
 	end
 
@@ -1273,10 +1294,11 @@ function M.new(ui: UI): View
 		return ui.node("text", { key = "keys", spans = spans })
 	end
 
-	local function layout(page: { Node }, dock: Node): BlockView
+	local function layout(page: { Node }, dock: Node, columns: number?): BlockView
+		local role = PAGE_ROLE .. "-" .. tostring(columns or DEFAULT_COLUMNS)
 		return {
-			main = ui.col({ ui.node("col", { key = "page", gap = "md", role = PAGE_ROLE }, page) }),
-			dock = ui.col({ ui.node("col", { key = "page", role = PAGE_ROLE }, { dock }) }),
+			main = ui.col({ ui.node("col", { key = "page", gap = "md", role = role }, page) }),
+			dock = ui.col({ ui.node("col", { key = "page", role = role }, { dock }) }),
 		}
 	end
 
@@ -1289,7 +1311,7 @@ function M.new(ui: UI): View
 
 		if state.preview and cards ~= nil and #cards > 0 then
 			local role = PREVIEW_ROLE
-			if #cards >= 3 then
+			if is_tall(cards, opts) then
 				role ..= if has_days(cards, f) then "-tall-daily" else "-tall"
 			end
 			table.insert(page, ui.node("col", { key = "view", role = role }, {
@@ -1298,7 +1320,7 @@ function M.new(ui: UI): View
 			return layout(page, ui.node("row", { key = "preview-nav", justify = "between", align = "center", wrap = true }, {
 				legend(PREVIEW_LEGEND),
 				ui.button("Back to Overview", { key = "back", size = "sm", keys = { "esc" }, actions = { click = "back" } }),
-			}))
+			}), opts.columns)
 		end
 
 		local listed = sources(payload, balances, f.now)
@@ -1320,7 +1342,7 @@ function M.new(ui: UI): View
 		else
 			table.insert(page, empty_overview(payload))
 		end
-		return layout(page, legend(entries))
+		return layout(page, legend(entries), opts.columns)
 	end
 
 	return { render = render }

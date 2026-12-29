@@ -342,6 +342,16 @@ t.test("settings: intervals, openrouter, accounts shape and unknown keys", funct
 	t.eq(openrouter.issues, { { field = "openrouter", reason = "invalid-value" } })
 	t.eq(parse({ openrouter = false }).openrouter, false)
 	t.eq(parse({ openrouter = true }).issues, {})
+	t.eq(parse({}).columns, nil)
+	for _, value in { 2, 3, 4 } do
+		local columns = parse({ columns = value })
+		t.eq({ columns.columns, #columns.issues }, { value, 0 })
+	end
+	for _, value in { 0, 1, 5, 2.5, "3", true } do
+		local columns = parse({ columns = value })
+		t.eq(columns.columns, nil, tostring(value))
+		t.eq(columns.issues, { { field = "columns", reason = "invalid-value" } }, tostring(value))
+	end
 	local shape = parse({ accounts = { a = 1 } })
 	t.eq(shape.entries, {})
 	t.eq(shape.issues, { { field = "accounts", reason = "not-a-list" } })
