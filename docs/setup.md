@@ -118,6 +118,12 @@ no reset time, or one that moves with every reading. The chart follows the
 weekly Gemini window. Its line stays at the start, at 100%, until you use
 Gemini in Antigravity.
 
+The card shows the Gemini windows and folds the others under **Claude and
+GPT**, with the lowest percentage left in them. Click the line to open it, or
+press Enter for the card preview, where it's open. To always show every
+window, add `"fold_models": false` to the account. The widget and the
+**Tightest limit** count all the windows either way.
+
 These are Antigravity limits: chats in the Gemini app have their own. `agy`
 keeps one login, so add one Antigravity account at most. It doesn't report
 your plan; set `plan` if you want a label. A Gemini API key has no
@@ -186,6 +192,7 @@ Antigravity, and Kimi Code:
 | `codex_home` | Codex profile directory. Defaults to `CODEX_HOME` or `~/.codex`. |
 | `codex_bin` | Optional path to the Codex executable. |
 | `plan` | Optional display label override. It doesn't change your limits. |
+| `fold_models` | For Antigravity, `false` shows the [Claude and GPT windows](#google-antigravity) unfolded. |
 | `credits` | Optional [API spend report](api-credits.md#show-api-spend) for Claude and Codex accounts. |
 
 Use an absolute path, `~`, or a path starting with `~/` for the profile

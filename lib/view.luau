@@ -29,6 +29,10 @@ type Days = {
 	first: number?,
 }
 
+-- The windows of a model group an account's card folds, with the least left
+-- in any of them and whether one is low or runs out before its reset.
+type Fold = { model: string, gauges: { Node }, least: number?, warns: boolean }
+
 export type PanelState = {
 	tab: string,
 	selected: string?,
@@ -907,6 +911,21 @@ function M.new(ui: UI): View
 		return { key = key, icon = format.vendor_icon(balance.vendor), meta = T.payg }
 	end
 
+	-- A folded model group: its name and the least left in its windows, which
+	-- the fold holds. The preview has room for them, so it opens there.
+	local function model_fold(fold: Fold, index: number, open: boolean): Node
+		local head: { Span } = { ui.span(fold.model) }
+		local least = fold.least
+		if least ~= nil then
+			local token = if format.level(least) == "bad" then "error" elseif fold.warns then "warning" else "muted"
+			table.insert(head, ui.span(" · ", "muted"))
+			table.insert(head, ui.span(T.pct_left(least), token))
+		end
+		return with(ui.section(head, fold.gauges), {
+			key = "models-" .. tostring(index), collapsible = true, collapsed = not open,
+		})
+	end
+
 	-- Usage windows and their reset forecasts, the trend and the Codex
 	-- credits, then the API block. Failed reads get a badge in the header
 	-- and a hint below it.
@@ -940,6 +959,12 @@ function M.new(ui: UI): View
 			and not freshness.needs_claude_reading(limits.state, util.parse_iso(limits.fetched_at), windows, f.now) then
 			table.insert(body, gauge("session", label(T.window.session), nil, { ui.span(T.no_session, "muted") }, "muted"))
 		end
+		-- Antigravity meters two groups of models. Its card shows the first,
+		-- Gemini, and folds the rest unless the settings show them all.
+		local folds: { Fold } = {}
+		local shown_model = if account.vendor == "antigravity" and account.fold_models ~= false and windows[1] ~= nil
+			then windows[1].model
+			else nil
 		local forecasts: { { Spans } }? = nil
 		local all_elapsed = #windows > 0
 		local any_elapsed = false
@@ -957,11 +982,24 @@ function M.new(ui: UI): View
 			local text = if pct ~= nil then T.pct_left(pct) else T.no_session
 			local name = format.window_label(window)
 			local p = if current then pace.window(window, f.now) else nil
+			local into, short = body, name
+			if shown_model ~= nil and type(window.model) == "string" and window.model ~= shown_model then
+				local fold = folds[#folds]
+				if fold == nil or fold.model ~= window.model then
+					fold = { model = window.model, gauges = {}, warns = false }
+					table.insert(folds, fold)
+				end
+				into, short = fold.gauges, format.window_label({ kind = window.kind, seconds = window.seconds })
+				if current and pct ~= nil then
+					fold.least = math.min(pct, fold.least or pct)
+					fold.warns = fold.warns or level == "warn" or level == "bad" or (p ~= nil and p.runs_out ~= nil)
+				end
+			end
 			table.insert(
-				body,
+				into,
 				gauge(
 					"w" .. tostring(i),
-					label(name),
+					label(short, name),
 					if current and pct ~= nil then pct / 100 else nil,
 					value_spans(if current then text else T.last_reading(text), level),
 					level,
@@ -974,6 +1012,9 @@ function M.new(ui: UI): View
 				items[#items + 1] = { name, T.pace.at_reset(math.round((1 - p.at_reset) * 100)) }
 				forecasts = items
 			end
+		end
+		for i, fold in folds do
+			table.insert(body, model_fold(fold, i, preview))
 		end
 		if reading and (not current_limits or any_elapsed or #windows == 0) then
 			table.insert(body, activity("reading", T.limits.reading))

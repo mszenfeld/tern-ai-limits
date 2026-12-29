@@ -334,6 +334,74 @@ t.test("view: meters mark even pace and show reset facts and warnings without un
 	t.eq(find_key(session, "reset"), nil, "no session: no reset facts")
 end)
 
+t.test("view: an Antigravity card folds every model group but the first", function()
+	local payload = golden()
+	local now = util.parse_iso(payload.generated_at) :: number
+	local soon, week = util.iso_utc(now + 3600), util.iso_utc(now + 2 * 86400)
+	local account = payload.accounts[5]
+	account.vendor, account.credits = "antigravity", { state = "not-configured" }
+	local function windows(session: number, weekly: number): { any }
+		return {
+			{ kind = "session", model = "Gemini", remaining_pct = 61, reset_at = soon },
+			{ kind = "week", model = "Gemini", remaining_pct = 45, reset_at = week },
+			{ kind = "session", model = "Claude and GPT", remaining_pct = session, reset_at = soon },
+			{ kind = "week", model = "Claude and GPT", remaining_pct = weekly, reset_at = week },
+		}
+	end
+	local function card(state: any?): any
+		return find_key(view.render(payload, state or { tab = "overview" }, fmt(payload), { refreshing = false }).main, "codex")
+	end
+	local function keys(tree: any): { string }
+		local found = {}
+		for _, child in tree.c do
+			table.insert(found, child.p.key)
+		end
+		return found
+	end
+	local function least(tree: any): any
+		return find_key(tree, "models-1").p.head[3]
+	end
+
+	account.limits.windows = windows(100, 96)
+	local folded = card()
+	t.truthy(find_key(folded, "w1") ~= nil and find_key(folded, "w2") ~= nil)
+	t.falsy(table.find(keys(folded), "w3") or table.find(keys(folded), "w4"), "not beside Gemini's windows")
+	local fold = find_key(folded, "models-1")
+	t.eq({ fold.p.head[1].t, fold.p.collapsible, fold.p.collapsed }, { "Claude and GPT", true, true } :: { any })
+	t.eq(keys(fold), { "w3", "w4" })
+	t.eq(find_key(find_key(fold, "w4"), "label").p.spans, { { t = "Week" } }, "the fold already names the models")
+	t.eq(find_key(find_key(fold, "w4"), "label").p.title, "Week · Claude and GPT")
+	t.eq(least(folded), { t = "96% left", s = "muted" }, "the tightest of its windows")
+
+	t.eq(find_key(card({ tab = "overview", card = "codex", preview = true }), "models-1").p.collapsed, false)
+
+	account.limits.windows = windows(3, 96)
+	t.eq(least(card()), { t = "3% left", s = "error" }, "a low limit shows on the closed fold")
+	account.limits.windows = windows(100, 25)
+	t.eq(least(card()), { t = "25% left", s = "warning" })
+	account.limits.windows = windows(100, 60)
+	account.limits.windows[4].used_pct = 40
+	account.limits.windows[4].reset_at = util.iso_utc(now + 6 * 86400)
+	t.eq(least(card()), { t = "60% left", s = "warning" }, "40% in a day runs out before the reset")
+
+	account.limits.state = "timeout"
+	t.eq(#find_key(card(), "models-1").p.head, 1, "a last reading is not current")
+	account.limits.state = "ok"
+
+	account.fold_models = false
+	local flat = card()
+	t.eq(find_key(flat, "models-1"), nil)
+	t.truthy(table.find(keys(flat), "w3") and table.find(keys(flat), "w4"))
+	t.eq(find_key(find_key(flat, "w4"), "label").p.spans, { { t = "Week · Claude and GPT" } })
+
+	account.fold_models = nil
+	account.limits.windows = { account.limits.windows[4] }
+	t.eq(find_key(card(), "models-1"), nil, "the only group is never folded")
+	account.vendor = "codex"
+	account.limits.windows = windows(100, 96)
+	t.eq(find_key(card(), "models-1"), nil, "other vendors show every window")
+end)
+
 t.test("view: a same-day reset stays dated even when there is no pace estimate", function()
 	local payload = with_scoped_week()
 	local windows = payload.accounts[1].limits.windows

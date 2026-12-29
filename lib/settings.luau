@@ -38,10 +38,10 @@ local RESERVED_KEYS = {
 local VENDOR_FIELDS: { [string]: { [string]: boolean } } = {
 	claude = { config_dir = true, credits = true },
 	codex = { codex_home = true, codex_bin = true, credits = true },
-	antigravity = {},
+	antigravity = { fold_models = true },
 	kimi = {},
 }
-local OPTIONAL_FIELDS = { "codex_home", "config_dir", "codex_bin", "credits" }
+local OPTIONAL_FIELDS = { "codex_home", "config_dir", "codex_bin", "credits", "fold_models" }
 
 local ACCOUNT_FIELDS = {
 	id = true,
@@ -52,6 +52,7 @@ local ACCOUNT_FIELDS = {
 	codex_home = true,
 	codex_bin = true,
 	credits = true,
+	fold_models = true,
 }
 -- Older configs may still contain grant_usd. It no longer affects spend.
 local CREDIT_FIELDS = { grant_usd = true, cycle_day = true, admin_key = true }
@@ -218,6 +219,9 @@ local function configured_account(
 			return nil, field
 		end
 	end
+	if raw.fold_models ~= nil and type(raw.fold_models) ~= "boolean" then
+		return nil, "fold_models"
+	end
 	local credits, credits_field = parse_credits(raw.credits, vendor, keys)
 	return {
 		kind = "account",
@@ -228,6 +232,7 @@ local function configured_account(
 		config_dir = paths.config_dir,
 		codex_home = paths.codex_home,
 		codex_bin = paths.codex_bin,
+		fold_models = raw.fold_models,
 		credits = credits,
 		credits_issue = if credits_field ~= nil then { field = credits_field, reason = "invalid-config" } else nil,
 	},
