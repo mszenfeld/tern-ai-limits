@@ -63,7 +63,7 @@ export type Credits = { cycle_day: number, key_name: string, keychain: KeyRef? }
 export type AccountSpec = {
 	kind: "account",
 	id: string,
-	vendor: string, -- "claude" | "codex"
+	vendor: string, -- "claude" | "codex" | "antigravity"
 	label: string,
 	plan: string?, -- canonical display label, when manually specified
 	config_dir: string?,

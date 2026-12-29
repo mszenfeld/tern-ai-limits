@@ -136,14 +136,6 @@ local function node_key(used: { [string]: boolean }, id: string): string
 	return unique(used, (string.gsub(id, "[^%w_:%-]", "_")))
 end
 
-local function provider_icon(vendor: any): string
-	return if vendor == "claude"
-		then "provider-anthropic"
-		elseif vendor == "codex" then "provider-openai"
-		elseif vendor == "openrouter" then "provider:openrouter"
-		else "warn"
-end
-
 -- Whether a source's state asks the user to do something.
 local function needs_attention(state: format.StateText): boolean
 	return state.level == "bad" or state.level == "warn"
@@ -211,8 +203,9 @@ type Source = {
 }
 
 -- Every source in payload order: each account's limits, then its API spend
--- (an invalid account has its settings error alone), the balances, then
--- the settings that need fixing. Row ids are unique.
+-- (an invalid account has its settings error alone, a vendor without a spend
+-- report its limits alone), the balances, then the settings that need
+-- fixing. Row ids are unique.
 local function sources(payload: Payload, balances: { any }, now: number?): { Source }
 	local out: { Source } = {}
 	local used: { [string]: boolean } = {}
@@ -220,7 +213,7 @@ local function sources(payload: Payload, balances: { any }, now: number?): { Sou
 		local id = if type(account.id) == "string" then account.id else "account-" .. tostring(i)
 		local who = format.account_name(account, true)
 		local valid = type(account.credits) == "table"
-		local icon = if valid then provider_icon(account.vendor) else "warn"
+		local icon = if valid then format.vendor_icon(account.vendor) else "warn"
 		local limits = if type(account.limits) == "table" then account.limits else {}
 		local stale = now ~= nil and freshness.stale_claude(account.vendor, limits.fetched_at, now)
 		table.insert(out, {
@@ -235,7 +228,7 @@ local function sources(payload: Payload, balances: { any }, now: number?): { Sou
 			account = account,
 			setting = not valid,
 		})
-		if valid then
+		if valid and account.credits.provider ~= nil then
 			local credits = account.credits
 			local bad_settings = credits.reason == "invalid-config" or credits.reason == "key-conflict"
 			table.insert(out, {
@@ -255,7 +248,7 @@ local function sources(payload: Payload, balances: { any }, now: number?): { Sou
 		table.insert(out, {
 			id = unique(used, if type(balance.id) == "string" then balance.id else "openrouter"),
 			item = T.details.balance_item,
-			icon = provider_icon("openrouter"),
+			icon = format.vendor_icon("openrouter"),
 			description = T.source.openrouter(balance.key_name, balance.key_service),
 			state = format.state_text(balance, "balance", balance.vendor),
 			record = balance,
@@ -881,12 +874,12 @@ function M.new(ui: UI): View
 	local function account_header(account: any, key: string): CardProps
 		return {
 			key = key,
-			icon = if account.credits == nil then "warn" else provider_icon(account.vendor),
+			icon = if account.credits == nil then "warn" else format.vendor_icon(account.vendor),
 		}
 	end
 
 	local function balance_header(balance: any, key: string): CardProps
-		return { key = key, icon = provider_icon(balance.vendor), meta = T.payg }
+		return { key = key, icon = format.vendor_icon(balance.vendor), meta = T.payg }
 	end
 
 	-- Usage windows and their reset forecasts, the trend and the Codex

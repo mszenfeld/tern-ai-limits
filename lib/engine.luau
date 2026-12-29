@@ -12,6 +12,7 @@ local result = require("./result")
 local secrets = require("./secrets")
 local types = require("./types")
 local util = require("./util")
+local antigravity = require("./sources/antigravity")
 local claude = require("./sources/claude")
 local claude_usage = require("./sources/claude_usage")
 local codex = require("./sources/codex")
@@ -60,15 +61,18 @@ local SOURCE_TIMEOUT_MS = 10000
 local USAGE_TIMEOUT_MS = 15000
 local STORAGE_ERROR = "storage-error"
 
--- Every valid account gets a limits and a credits job; OpenRouter is planned
--- unless disabled (auto mode is probed by the due rules).
+-- Every valid account gets a limits job, and a credits job when its vendor
+-- reports spend; OpenRouter is planned unless disabled (auto mode is probed
+-- by the due rules).
 local function plan(settings: Settings): { Job }
 	local jobs: { Job } = {}
 	for _, entry in settings.entries do
 		if entry.kind == "account" then
 			local spec = entry :: AccountSpec
 			table.insert(jobs, { key = spec.id .. ":limits", kind = "windows", vendor = spec.vendor, spec = spec })
-			table.insert(jobs, { key = spec.id .. ":credits", kind = "costs", vendor = spec.vendor, spec = spec })
+			if costs.PROVIDERS[spec.vendor] ~= nil then
+				table.insert(jobs, { key = spec.id .. ":credits", kind = "costs", vendor = spec.vendor, spec = spec })
+			end
 		end
 	end
 	if settings.openrouter ~= false then
@@ -104,6 +108,8 @@ local function binding(deps: Deps, job: Job, settings: Settings): string
 			if spec.config_dir ~= nil and directory == claude.directory(deps, nil) then
 				table.insert(parts, "explicit-config-dir")
 			end
+		elseif spec.vendor == "antigravity" then
+			table.insert(parts, "agy-usage-v1")
 		else
 			table.insert(parts, "app-server-v1")
 			table.insert(parts, codex.directory(deps, spec.codex_home) or "")
@@ -137,7 +143,13 @@ local function bind_cache(self: Engine, jobs: { Job }): boolean
 	return pruned
 end
 
-local CARRY_REASONS = { http = true, ["rate-limited"] = true, network = true, ["claude-auth-unavailable"] = true }
+local CARRY_REASONS = {
+	http = true,
+	["rate-limited"] = true,
+	network = true,
+	["claude-auth-unavailable"] = true,
+	["antigravity-usage-error"] = true,
+}
 local FETCHED_STATES = { ok = true, ["no-session"] = true }
 
 local function is_claude_limits(job: Job): boolean
@@ -241,6 +253,8 @@ local function start_job(
 		costs.fetch(deps, spec, timeout_ms, now, done, alive)
 	elseif spec.vendor == "claude" then
 		claude.fetch(deps, spec, timeout_ms, done, alive, claude_options)
+	elseif spec.vendor == "antigravity" then
+		antigravity.fetch(deps, timeout_ms, done, alive)
 	else
 		codex.fetch(deps, spec, timeout_ms, done, alive)
 	end

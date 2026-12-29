@@ -17,6 +17,9 @@ type Dec = decimal.Dec
 
 local costs = {}
 
+-- Whose organization an account's spend report covers, by vendor. A vendor
+-- without an entry has no report.
+costs.PROVIDERS = { claude = "anthropic", codex = "openai" } :: { [string]: string }
 costs.MAX_PAGES = 20
 -- The UTC days a read covers, today included: the most one Anthropic request
 -- may span, and never less than the current reporting cycle so far.
@@ -161,7 +164,7 @@ function costs.fetch(
 	alive: (() -> boolean)?
 )
 	local vendor = spec.vendor
-	local provider = if vendor == "claude" then "anthropic" else "openai"
+	local provider = costs.PROVIDERS[vendor]
 	local credits = spec.credits
 	if credits == nil then
 		done(result.make("not-configured", nil, nil, { provider = provider }))

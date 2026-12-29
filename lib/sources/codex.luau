@@ -77,15 +77,6 @@ local function add_window(windows: { { [string]: any } }, raw: any, kind: string
 	return true
 end
 
--- Keep display labels, not arbitrary strings such as paths or addresses.
-local function safe_label(raw: string?): string?
-	if raw == nil or #raw > 64 then
-		return nil
-	end
-	local label = util.trim(raw)
-	return if string.match(label, "^[%w][%w ._+%-]*$") ~= nil then label else nil
-end
-
 local function add_windows(windows: { { [string]: any } }, bucket: any, model: string?): boolean
 	return add_window(windows, bucket.primary, "session", model) and add_window(windows, bucket.secondary, "week", model)
 end
@@ -124,7 +115,7 @@ local function parse_snapshot(payload: { [string]: any }, account_plan: string?)
 			if not is_object(bucket) or (bucket.limitName ~= nil and type(bucket.limitName) ~= "string") then
 				return nil
 			end
-			local model = safe_label(bucket.limitName) or safe_label(id)
+			local model = util.display_label(bucket.limitName) or util.display_label(id)
 			if model ~= nil and not add_windows(windows, bucket, model) then
 				return nil
 			end

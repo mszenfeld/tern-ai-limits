@@ -95,6 +95,9 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
 - **Codex doesn't show limits.** Check that the CLI is signed in with ChatGPT
   and that Tern can find it. See [Codex setup](setup.md#codex) for custom
   profiles and executable paths.
+- **Antigravity doesn't show limits.** Run `agy usage` in a terminal. If it asks
+  you to sign in, run `agy login`. See
+  [Antigravity setup](setup.md#google-antigravity).
 - **A refresh failed.** Check **Details** for the failure and next step.
   Claude timeouts can occur during the login check, while waiting for the
   prompt, or while reading `/usage`. AI Limits keeps the last successful
@@ -112,7 +115,7 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
   `ai-limits/.tern-origin.json` inside `tern plugin dir`. For a linked checkout,
   include `git rev-parse HEAD` and say if it has local changes.
 - Your macOS version, `tern --version` and the version of the affected provider
-  CLI (`claude --version` or `codex --version`).
+  CLI (`claude --version`, `codex --version` or `agy --version`).
 - The first step that failed, what you expected and what you saw in
   **Details**, if available.
 
