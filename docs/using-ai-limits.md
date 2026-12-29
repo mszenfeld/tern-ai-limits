@@ -43,6 +43,9 @@ rose by, so it can pass 100% when a limit resets early. A day says
 `no readings` when AI Limits wasn't reading yet at its start. Use is kept for
 31 days.
 
+Overview shows two cards in a row. To fit three or four, set
+[`columns`](setup.md#show-more-cards-in-a-row).
+
 If you've enabled [API spend](api-credits.md#show-api-spend), the weekly chart
 has a second section under its lines, with a bar for each day's reported costs.
 Both sections share the time axis and the tooltip. Press Enter on a card to see

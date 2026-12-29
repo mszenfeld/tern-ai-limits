@@ -2,18 +2,28 @@
    it, but let the panel use more height before its body needs to scroll. */
 .tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel']) {
 	inset: 0 !important;
-	width: min(1120px, calc(100% - 24px)) !important;
+	width: min(var(--ai-limits-glimpse-width, 1120px), calc(100% - 24px)) !important;
 	height: min(var(--ai-limits-glimpse-height, 760px), calc(100% - 16px)) !important;
 	margin: auto;
 }
 
+/* Every tab and the card preview follow the `columns` setting, so the popup
+   keeps its width. Cards stay as wide as in the default two columns. */
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page-3']) {
+	--ai-limits-glimpse-width: 1680px;
+}
+
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page-4']) {
+	--ai-limits-glimpse-width: 2240px;
+}
+
 /* Keep the popup the same size when a card from a taller Overview opens. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview-tall'])) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards-tall'], [data-role|='ai-limits.preview-tall'])) {
 	--ai-limits-glimpse-height: 1000px;
 }
 
 /* Two rows of cards with daily spend bars need more. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role='ai-limits.preview-tall-daily'])):has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.daily'], [data-role='ai-limits.preview-tall-daily'])) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards-tall'], [data-role='ai-limits.preview-tall-daily'])):has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role='ai-limits.daily'], [data-role='ai-limits.preview-tall-daily'])) {
 	--ai-limits-glimpse-height: 1088px;
 }
 
@@ -32,7 +42,7 @@
 }
 
 /* The two plot rows share the extra viewport height. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card:nth-child(3)) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards-tall']) {
 	--ai-limits-page-gap: 4px;
 	--ai-limits-card-inner-gap: 3px;
 	--ai-limits-gauge-gap: 2px;
@@ -41,28 +51,35 @@
 }
 
 /* The daily spend bars come before taller plots. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card:nth-child(3)):has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily']) {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards-tall']):has(.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.daily']) {
 	--ai-limits-plot-height: clamp(68px, calc(68px + (100vh - 1056px) / 2), 104px);
 }
 
 /* The dock already shows Esc. Use the extra line for the cards. */
-.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards'] > .sf-card:nth-child(3), [data-role|='ai-limits.preview'])) > .tn-gl-foot {
+.tn-pane.glimpse:has(.sf-main[data-surface='plugin.ai-limits.panel'] :is([data-role|='ai-limits.cards-tall'], [data-role|='ai-limits.preview'])) > .tn-gl-foot {
 	display: none;
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'],
-.sf-dock[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'] {
+:is(.sf-main, .sf-dock)[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.page'] {
 	width: 100%;
 	max-width: 1120px;
 	margin-left: auto;
 	margin-right: auto;
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page'] {
+:is(.sf-main, .sf-dock)[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page-3'] {
+	max-width: 1680px;
+}
+
+:is(.sf-main, .sf-dock)[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.page-4'] {
+	max-width: 2240px;
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.page'] {
 	gap: var(--ai-limits-page-gap, 10px);
 }
 
-/* Match the one- or two-column layout used by keyboard navigation. */
+/* Match the columns used by keyboard navigation. */
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] {
 	--sf-inner-gap: var(--ai-limits-card-inner-gap, 8px);
 	display: grid;
@@ -70,8 +87,16 @@
 	gap: 10px;
 }
 
-.sf-main[data-surface='plugin.ai-limits.panel'] [data-role='ai-limits.cards-wide'] {
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'][data-role$='-2'] {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'][data-role$='-3'] {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'][data-role$='-4'] {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .sf-main[data-surface='plugin.ai-limits.panel'] [data-role|='ai-limits.cards'] > .sf-card {

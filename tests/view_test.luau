@@ -684,10 +684,10 @@ end)
 
 t.test("view: Overview lists the accounts in order, then the balance", function()
 	local out = render(golden(), "overview")
-	t.eq(find_key(out.main, "page").p.role, "ai-limits.page")
-	t.eq(find_key(out.dock, "page").p.role, "ai-limits.page", "the legend lines up with the page")
+	t.eq(find_key(out.main, "page").p.role, "ai-limits.page-2")
+	t.eq(find_key(out.dock, "page").p.role, "ai-limits.page-2", "the legend lines up with the page")
 	local grid = find_key(out.main, "view")
-	t.eq(grid.p.role, "ai-limits.cards")
+	t.eq(grid.p.role, "ai-limits.cards-tall")
 	local keys = {}
 	for _, card in grid.c do
 		table.insert(keys, card.p.key)
@@ -732,7 +732,7 @@ t.test("view: arrows follow the grid across a resize and stay inside partial row
 	end
 
 	local wide = view.render(payload, { tab = "overview" }, fmt(payload), { refreshing = false, pane_cols = 88, openrouter = false })
-	t.eq(find_key(wide.main, "view").p.role, "ai-limits.cards-wide")
+	t.eq(find_key(wide.main, "view").p.role, "ai-limits.cards-tall-2")
 	t.eq(move(nil, "down", 88), "claude-ent", "down from top left goes to the next row")
 	t.eq(move("claude-ent", "up", 88), "claude")
 	t.eq(move("claude", "right", 88), "claude-work")
@@ -742,7 +742,7 @@ t.test("view: arrows follow the grid across a resize and stay inside partial row
 	t.eq(move("claude-ent", "left", 88), "claude-ent", "no wrap to the previous row")
 
 	local narrow = view.render(payload, { tab = "overview" }, fmt(payload), { refreshing = false, pane_cols = 87, openrouter = false })
-	t.eq(find_key(narrow.main, "view").p.role, "ai-limits.cards")
+	t.eq(find_key(narrow.main, "view").p.role, "ai-limits.cards-tall")
 	t.eq(move(nil, "down", 87), "claude-work", "down follows the single column")
 	t.eq(move("claude-work", "up", 87), "claude")
 	t.eq(move("claude-work", "right", 87), "claude-work")
@@ -750,6 +750,50 @@ t.test("view: arrows follow the grid across a resize and stay inside partial row
 
 	t.eq(move("claude", "down", nil), "claude-work", "preview keeps reading order")
 	t.eq(move("claude-work", "left", nil), "claude")
+end)
+
+t.test("view: the columns setting widens the panel and fits as many cards a row as it has room for", function()
+	local payload = golden()
+	payload.accounts[6] = nil -- five accounts and the balance
+	local f = fmt(payload)
+	local function show(columns: number?, width: number, state: any?): any
+		return view.render(payload, state or { tab = "overview" }, f, { refreshing = false, pane_cols = width, columns = columns })
+	end
+	local function move(from: string, direction: string, width: number): string?
+		return view_module.card_target(payload, nil, from, direction, width, 3)
+	end
+
+	for _, case in {
+		{ nil :: any, 400, "ai-limits.cards-tall-2" },
+		{ 3, 132, "ai-limits.cards-tall-3" },
+		{ 3, 131, "ai-limits.cards-tall-2" },
+		{ 3, 87, "ai-limits.cards-tall" },
+		{ 4, 400, "ai-limits.cards-tall-4" },
+	} do
+		t.eq(find_key(show(case[1], case[2]).main, "view").p.role, case[3], case[3])
+	end
+	t.eq({ move("claude", "right", 132), move("claude-work", "right", 132) }, { "claude-work", "claude-ent" })
+	t.eq(move("claude-ent", "right", 132), "claude-ent", "no wrap to the next row")
+	t.eq(move("claude-work", "down", 132), "codex")
+	t.eq(move("openrouter", "up", 132), "claude-ent")
+	t.eq(move("claude-work", "down", 131), "claude-alt", "arrows follow the columns that fit")
+
+	-- The width can't depend on the columns that fit: they depend on it.
+	for _, state in { { tab = "overview" }, { tab = "details" }, { tab = "overview", preview = true } } :: { any } do
+		for _, region in { "main", "dock" } do
+			t.eq(find_key(show(3, 87, state)[region], "page").p.role, "ai-limits.page-3")
+			t.eq(find_key(show(nil, 87, state)[region], "page").p.role, "ai-limits.page-2")
+		end
+	end
+
+	payload.accounts = { payload.accounts[1], payload.accounts[2] }
+	local preview = { tab = "overview", preview = true }
+	t.eq(find_key(show(3, 132).main, "view").p.role, "ai-limits.cards-3", "one row needs no taller popup")
+	t.eq(find_key(show(3, 132, preview).main, "view").p.role, "ai-limits.preview")
+	t.eq(find_key(show(3, 131).main, "view").p.role, "ai-limits.cards-tall-2", "two rows do")
+	t.eq(find_key(show(3, 131, preview).main, "view").p.role, "ai-limits.preview-tall-daily")
+	payload.accounts[2] = nil
+	t.eq(find_key(show(3, 132).main, "view").p.role, "ai-limits.cards-2", "two cards share the width")
 end)
 
 t.test("view: preview shows only the selected account or balance with its chart", function()

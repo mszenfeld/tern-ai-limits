@@ -98,6 +98,8 @@ export type Settings = {
 	-- Keychain item with another provider's key (a "key-conflict" issue).
 	openrouter: boolean?,
 	intervals: Intervals,
+	-- The most cards side by side in Overview; nil when unset.
+	columns: number?,
 	issues: { Issue },
 	-- Key name → Keychain item, from config.json's `keys`.
 	keys: { [string]: KeyRef }?,

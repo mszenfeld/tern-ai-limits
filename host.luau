@@ -191,6 +191,7 @@ local panel_block: BlockDef<Panel> = {
 			refreshing = engine.refreshing,
 			refreshing_limits = engine.refreshing_limits,
 			pane_cols = cx.cols,
+			columns = engine.settings.columns,
 			openrouter = engine.settings.openrouter,
 			history = history,
 			intervals = engine.settings.intervals,
@@ -229,7 +230,7 @@ local panel_block: BlockDef<Panel> = {
 			if (arrow or preview) and (engine.payload.attempted_at ~= nil or not engine.refreshing) then
 				local target = view_module.card_target(
 					engine.payload, engine.settings.openrouter, panel.card, if arrow then name else nil,
-					if panel.preview then nil else cx.cols
+					if panel.preview then nil else cx.cols, engine.settings.columns
 				)
 				if target ~= nil and (target ~= panel.card or preview) then
 					panel.card = target
