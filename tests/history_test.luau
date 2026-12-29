@@ -104,6 +104,38 @@ t.test("history: a new window or another main window starts a new track", functi
 	t.eq(#h.tracks.claude.points, 1, "a week of one model is another window")
 end)
 
+t.test("history: an unused window that opens anew at every reading is drawn from its start", function()
+	local h = history.empty()
+	for i = 0, 40 do
+		local at = S + i * 300
+		-- The vendor's clock runs behind on odd readings, ahead on even ones.
+		local start = at + (if i % 2 == 0 then 2 else -2)
+		t.eq(record(h, { account("google", at, { week(0, start + 604800) }) }, at), true, "reading " .. i)
+		t.eq(h.tracks.google.points, { { t = math.max(at, start), v = 0 } }, "reading " .. i)
+		local s = history.series(h, "google", week(0, start + 604800), at) :: history.Series
+		t.eq({ s.start, s.last, s.values[1] }, { start, 1, 100 })
+	end
+
+	-- First use: the window stays put and its readings add up.
+	local opened = S + 41 * 300
+	record(h, { account("google", opened + 60, { week(3, opened + 604800) }) }, opened + 60)
+	record(h, { account("google", opened + 3 * STEP, { week(9, opened + 604800) }) }, opened + 3 * STEP)
+	local s = history.series(h, "google", week(9, opened + 604800), opened + 3 * STEP) :: history.Series
+	t.eq({ s.start, s.last, s.values[4] }, { opened, 4, 91 })
+
+	-- A light user's fixed window keeps its readings at 0%.
+	local light = history.empty()
+	for i = 1, 3 do
+		record(light, { account("codex", S + i * STEP, { week(0, R + i) }) }, S + i * STEP)
+	end
+	t.eq(#light.tracks.codex.points, 3)
+	t.eq(
+		record(history.empty(), { account("google", S - STEP - 1, { week(0) }) }, S),
+		false,
+		"a reading from well before the window"
+	)
+end)
+
 t.test("history: only valid accounts with a fresh reading of their window count", function()
 	local h = history.empty()
 	local t1 = S + 50 * STEP

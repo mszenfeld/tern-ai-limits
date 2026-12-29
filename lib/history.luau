@@ -336,15 +336,16 @@ function M.record(h: History, payload: any, now: number): boolean
 		local duration = if window ~= nil then pace.duration(window) else nil
 		local reset = if window ~= nil then parse(window.reset_at) else nil
 		local used = if window ~= nil then util.finite(window.used_pct) else nil
-		if
-			t == nil
-			or duration == nil
-			or reset == nil
-			or used == nil
-			or t > reset
-			or t < reset - duration
-			or now > reset + duration
-		then
+		if t == nil or duration == nil or reset == nil or used == nil then
+			continue
+		end
+		local start, step = reset - duration, duration / M.SLOTS
+		-- An unused window can open anew at every reading, by the vendor's clock
+		-- and so just after the read began: such a reading stands at its start.
+		if used == 0 and t < start and start - t <= step then
+			t = start
+		end
+		if t > reset or t < start or now > reset + duration then
 			continue
 		end
 		local track = h.tracks[account.id]
@@ -358,9 +359,13 @@ function M.record(h: History, payload: any, now: number): boolean
 		elseif track.reset ~= reset then
 			track.reset = reset
 			changed = true
+			-- Readings from before an unused window opened are not part of it.
+			while used == 0 and #track.points > 0 and track.points[1].t < start do
+				table.remove(track.points, 1)
+			end
 		end
 		local point: Point = { t = t, v = math.clamp(used, 0, 100) }
-		changed = add(track.points, point, reset - duration, duration / M.SLOTS) or changed
+		changed = add(track.points, point, start, step) or changed
 	end
 
 	local step = M.BALANCE_SPAN / M.SLOTS
