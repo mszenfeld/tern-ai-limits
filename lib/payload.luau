@@ -277,6 +277,7 @@ function payload.build(
 			vendor = spec.vendor,
 			label = spec.label,
 			plan = spec.plan or (if limits_record ~= nil then limits_record.plan else nil),
+			fold_models = spec.fold_models,
 			limits = usage,
 			credits = estimate,
 		})

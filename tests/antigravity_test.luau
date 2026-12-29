@@ -165,7 +165,7 @@ t.test("antigravity: a cancelled read starts nothing more", function()
 	t.eq(#deps.calls.run, 1, "no login check after the deadline")
 end)
 
-t.test("antigravity: settings take a label and plan only, and find the CLI's folder", function()
+t.test("antigravity: settings take a label, a plan and fold_models, and find the CLI's folder", function()
 	local function parse(raw: any, dirs: { string }?): any
 		return settings.parse(raw, "/home/test", function()
 			return nil
@@ -183,8 +183,15 @@ t.test("antigravity: settings take a label and plan only, and find the CLI's fol
 	t.eq(one({ label = "Main", plan = "pro" }), {
 		kind = "account", id = "google", vendor = "antigravity", label = "Main", plan = "AI Pro",
 	})
+	for _, fold in { true, false } do
+		t.eq(one({ fold_models = fold }), {
+			kind = "account", id = "google", vendor = "antigravity", label = "google", fold_models = fold,
+		})
+	end
+	t.eq(parse({ accounts = { { id = "codex", vendor = "codex", fold_models = true } } }).entries[1].field, "fold_models")
 	for field, value in {
 		config_dir = "/x", codex_home = "/x", codex_bin = "/x", credits = { cycle_day = 1 }, plan = "max-5x",
+		fold_models = "no",
 	} do
 		local entry = one({ [field] = value })
 		t.eq({ entry.kind, entry.field }, { "invalid", field })
@@ -196,10 +203,10 @@ t.test("antigravity: settings take a label and plan only, and find the CLI's fol
 end)
 
 -- An engine with one Antigravity account.
-local function setup(): (any, any)
+local function setup(fold_models: boolean?): (any, any)
 	local deps = fake.deps({ now = NOW, platform = "macos" })
 	fake.write_config(deps, {
-		accounts = { { id = "google", vendor = "antigravity", label = "Main" } },
+		accounts = { { id = "google", vendor = "antigravity", label = "Main", fold_models = fold_models } },
 		openrouter = false,
 	})
 	fake.on_run(deps, antigravity.USAGE, ok(envelope(groups())))
@@ -215,6 +222,8 @@ t.test("antigravity: an account shows its limits and no API spend", function()
 	t.falsy(payload.due, "a vendor without spend leaves nothing due")
 	t.eq(engine.cache.sources["google:credits"], nil)
 	t.eq(payload.accounts[1].credits, { state = "not-configured" })
+	t.eq(payload.accounts[1].fold_models, nil)
+	t.eq(select(2, setup(false)).payload.accounts[1].fold_models, false, "the card gets the setting")
 	t.eq(payload.summary.tightest.remaining_pct, 45.1)
 	t.eq(payload.summary.providers, 1)
 	t.eq((view_module.source_ids(payload, false, nil)), { "google:limits" })

@@ -72,6 +72,8 @@ export type AccountSpec = {
 	config_dir: string?,
 	codex_home: string?,
 	codex_bin: string?,
+	-- Antigravity: false shows every model group's windows, not the first's alone.
+	fold_models: boolean?,
 	credits: Credits?,
 	-- Why the spend settings can't be used, with `credits` nil: an invalid
 	-- credits block ("invalid-config") or a key another provider may share
