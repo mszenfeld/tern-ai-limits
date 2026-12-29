@@ -447,18 +447,26 @@ function M.new(ui: UI): View
 	end
 
 	-- The x labels of a trend: the day (or, for a span under two days, the
-	-- hour) at each point where it changes, blank elsewhere.
+	-- hour) at each point where it changes, blank elsewhere. Past a week, the
+	-- date of each Monday.
 	local function axis(s: history.Series, f: F): { string }
-		local by_day = s.duration >= 2 * 86400
+		local by_day = s.duration >= 2 * DAY_SECONDS
+		local by_week = s.duration > LINKED_SECONDS
 		local labels: { string } = {}
 		local previous: string? = nil
 		for i = 0, history.SLOTS do
 			local t = s.start + i * s.step
 			local tick = if by_day then f.weekday(t) else f.hour(t)
-			table.insert(labels, if previous ~= nil and tick ~= previous then tick else "")
+			local label = if previous == nil or tick == previous then "" elseif not by_week then tick elseif tick == "Mon" then f.date(t) else ""
+			table.insert(labels, label)
 			previous = tick
 		end
 		return labels
+	end
+
+	-- A moment on a trend, with its date where a weekday comes more than once.
+	local function trend_stamp(s: history.Series, t: number, f: F): string
+		return if s.duration > LINKED_SECONDS then f.reset_date(t) else f.stamp(t)
 	end
 
 	-- What a UTC day went on, for the tooltips of both charts: the API spend
@@ -547,7 +555,7 @@ function M.new(ui: UI): View
 			local t = s.start + i * s.step
 			local paced = 100 * (1 - i / history.SLOTS)
 			local value = s.values[i + 1]
-			local stamp = f.stamp(t)
+			local stamp = trend_stamp(s, t, f)
 			local title = if value ~= nil
 				then T.trend.point(stamp, math.round(value), math.round(paced))
 				else T.trend.ahead(stamp, math.round(paced))
@@ -591,7 +599,7 @@ function M.new(ui: UI): View
 			aria = T.trend.aria(name),
 		})
 		return ui.node("col", { key = "trend", gap = "xs" }, {
-			note("since", T.trend.since(name, f.stamp(s.start))),
+			note("since", T.trend.since(name, trend_stamp(s, s.start, f))),
 			if joined
 				then plot("plot", "ai-limits-trend " .. JOINED_CLASS, chart, columns, DAILY_ROLE)
 				else plot("plot", "ai-limits-trend", chart, columns),

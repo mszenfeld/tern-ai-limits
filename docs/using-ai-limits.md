@@ -98,6 +98,9 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
 - **Antigravity doesn't show limits.** Run `agy usage` in a terminal. If it asks
   you to sign in, run `agy login`. See
   [Antigravity setup](setup.md#google-antigravity).
+- **Kimi doesn't show limits.** Run `kimi login` if **Details** says you're not
+  logged in. If the local server doesn't start, update Kimi Code CLI. See
+  [Kimi Code setup](setup.md#kimi-code).
 - **A refresh failed.** Check **Details** for the failure and next step.
   Claude timeouts can occur during the login check, while waiting for the
   prompt, or while reading `/usage`. AI Limits keeps the last successful
@@ -115,7 +118,8 @@ panel instead, set `"cmd+shift+u": "plugin.ai-limits.toggle"` in `keybinds`.
   `ai-limits/.tern-origin.json` inside `tern plugin dir`. For a linked checkout,
   include `git rev-parse HEAD` and say if it has local changes.
 - Your macOS version, `tern --version` and the version of the affected provider
-  CLI (`claude --version`, `codex --version` or `agy --version`).
+  CLI (`claude --version`, `codex --version`, `agy --version` or
+  `kimi --version`).
 - The first step that failed, what you expected and what you saw in
   **Details**, if available.
 

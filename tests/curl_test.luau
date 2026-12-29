@@ -1,6 +1,6 @@
 -- R1: the real /usr/bin/curl against a Lune server on 127.0.0.1. The only
--- real process in the suite; no vendor host is contacted. The config's
--- `proto = "=https"` line is swapped for "=http" to reach the local server.
+-- real process in the suite; no vendor host is contacted. A proxy that
+-- refuses every connection is set, so only requests past it succeed.
 
 local net = require("@lune/net")
 local process = require("@lune/process")
@@ -20,17 +20,14 @@ local function start_server(handler: (any) -> any): any
 	error("no free loopback port")
 end
 
-local function plain_http(config: string): string
-	local swapped, count = string.gsub(config, 'proto = "=https"\n', 'proto = "=http"\n')
-	assert(count == 1, "proto line not found")
-	return swapped
-end
-
 local function curl(config: string): any
-	return process.exec("/usr/bin/curl", { "-q", "--config", "-" }, { stdio = { stdin = plain_http(config) } })
+	return process.exec("/usr/bin/curl", { "-q", "--config", "-" }, {
+		stdio = { stdin = config },
+		env = { http_proxy = "http://127.0.0.1:1", ALL_PROXY = "http://127.0.0.1:1" },
+	})
 end
 
--- Deps whose run() executes the real curl (proto swapped) synchronously.
+-- Deps whose run() executes the real curl synchronously.
 local function real_deps(): any
 	return {
 		run = function(argv: { string }, opts: any, done: (any) -> ())

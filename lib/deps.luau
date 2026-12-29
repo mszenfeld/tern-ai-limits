@@ -14,6 +14,7 @@ type ChildHandle = types.ChildHandle
 
 local M = {}
 local children: { [Child]: boolean } = {}
+local QUIT_GRACE_MS = 3000
 
 local function exists(path: string): boolean
 	local ok, found = pcall(tern.fs.exists, path)
@@ -120,6 +121,16 @@ local function spawn(argv: { string }, opts: types.SpawnOptions): ChildHandle?
 		end,
 		stop = function(_)
 			stop(started)
+		end,
+		quit = function(_)
+			if children[started] then
+				pcall(function()
+					started:kill("terminate")
+				end)
+				tern.timer(QUIT_GRACE_MS, function()
+					stop(started)
+				end)
+			end
 		end,
 	}
 end

@@ -11,6 +11,9 @@ export type RunOptions = { timeout_ms: number, stdin: string?, env: { [string]: 
 export type ChildHandle = {
 	write: (self: ChildHandle, data: string) -> (),
 	stop: (self: ChildHandle) -> (),
+	-- Asks the child to end, so it can finish writing its files, and stops
+	-- it when it hasn't within a few seconds.
+	quit: (self: ChildHandle) -> (),
 }
 
 export type SpawnOptions = {
@@ -63,7 +66,7 @@ export type Credits = { cycle_day: number, key_name: string, keychain: KeyRef? }
 export type AccountSpec = {
 	kind: "account",
 	id: string,
-	vendor: string, -- "claude" | "codex" | "antigravity"
+	vendor: string, -- "claude" | "codex" | "antigravity" | "kimi"
 	label: string,
 	plan: string?, -- canonical display label, when manually specified
 	config_dir: string?,

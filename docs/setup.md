@@ -123,6 +123,31 @@ keeps one login, so add one Antigravity account at most. It doesn't report
 your plan; set `plan` if you want a label. A Gemini API key has no
 subscription limits to show.
 
+## Kimi Code
+
+Kimi Code comes with a Kimi membership from Plus up, and with the older plans
+from Andante up. Install the CLI and sign in:
+
+```sh
+brew install kimi-code
+kimi login
+```
+
+The CLI picks kimi.com or kimi.ai for you. To choose the site yourself, add
+`--region mainland-cn` or `--region global`. If AI Limits says the login has no
+limits, run `kimi login` again with the account and site of your membership.
+
+The CLI has no command that prints the limits, so AI Limits starts its
+[local server](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-command.html)
+for a moment and asks it. See [what that involves](privacy.md#subscription-usage).
+It has been tested with Kimi Code CLI 2.11.1.
+
+You see the five-hour window and the month. Kimi removed the weekly limit in
+December 2026; AI Limits shows one if your account still reports it. The month
+is the quota your whole Kimi membership shares, so chats and other Kimi
+products use it up too. It renews every 30 days on a monthly plan. The chart
+follows the month. Set `plan` if you want a label.
+
 ## Choose which accounts to show
 
 Open **AI Limits: Edit settings** from the palette to edit `config.json`.
@@ -130,15 +155,15 @@ On macOS it lives under
 `~/Library/Application Support/Tern/plugin-data/ai-limits/`.
 
 With no `accounts` field, AI Limits looks for `CLAUDE_CONFIG_DIR` or
-`~/.claude`, `CODEX_HOME` or `~/.codex`, and `~/.gemini/antigravity-cli`.
-Existing profile directories appear as `Default`. Remove the field to restore
-discovery, or use
-`"accounts": []` to show no subscription accounts. `"accounts": {}` has the
-same effect because Tern decodes empty arrays and objects alike.
+`~/.claude`, `CODEX_HOME` or `~/.codex`, `KIMI_CODE_HOME` or `~/.kimi-code`, and
+`~/.gemini/antigravity-cli`. Existing profile directories appear as `Default`.
+Remove the field to restore discovery, or use `"accounts": []` to show no
+subscription accounts. `"accounts": {}` has the same effect because Tern
+decodes empty arrays and objects alike.
 
 To choose accounts yourself, list every login you want to see. This example
-tracks a regular Claude Code login, a separate work profile, Codex, and Google
-Antigravity:
+tracks a regular Claude Code login, a separate work profile, Codex, Google
+Antigravity, and Kimi Code:
 
 ```json
 {
@@ -146,7 +171,8 @@ Antigravity:
     { "id": "claude", "vendor": "claude", "label": "Personal" },
     { "id": "claude-work", "vendor": "claude", "label": "Work", "config_dir": "~/.claude-work" },
     { "id": "codex", "vendor": "codex", "label": "Codex" },
-    { "id": "google", "vendor": "antigravity", "label": "Google" }
+    { "id": "google", "vendor": "antigravity", "label": "Google" },
+    { "id": "kimi", "vendor": "kimi", "label": "Kimi" }
   ]
 }
 ```
@@ -154,7 +180,7 @@ Antigravity:
 | Field | What to set |
 | --- | --- |
 | `id` | A unique name of 1–32 characters. Start with a lowercase letter; use only lowercase letters, digits and `-`. It also identifies the widget. |
-| `vendor` | `claude`, `codex` or `antigravity`. |
+| `vendor` | `claude`, `codex`, `antigravity` or `kimi`. |
 | `label` | The name shown in Tern. Defaults to `id`; use 1–40 characters after trimming. |
 | `config_dir` | Claude Code profile directory. Leave unset for a login you start with plain `claude`. |
 | `codex_home` | Codex profile directory. Defaults to `CODEX_HOME` or `~/.codex`. |
@@ -171,7 +197,8 @@ multiplier, the panel says Max. Check your subscription before setting an
 override: `max-5x` shows Max (5×) and `max-20x` shows Ultra (formerly Max
 20×). For Codex, `prolite`, `pro` and `promax` show Pro 100, Pro 200 and Pro
 500. For Antigravity, `free`, `plus`, `pro` and `ultra` show Free, AI Plus,
-AI Pro and AI Ultra. A missing plan label doesn't prevent usage reads.
+AI Pro and AI Ultra. For Kimi, use the plan's name in lowercase, such as `pro`
+or `allegretto`. A missing plan label doesn't prevent usage reads.
 
 ## Change polling intervals
 
