@@ -1,3 +1,4 @@
 tern.d.luau
 .tools/
+.serena/
 .DS_Store
